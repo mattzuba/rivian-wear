@@ -86,6 +86,18 @@ class ViewStateReducerTest {
         assertThat(state.status).isEqualTo(StatusLine("Locked · Charge fault", warning = true))
     }
 
+    @Test fun `the charger row says one short thing per state`() {
+        fun charger(state: ChargeState?) = reduce(fresh(r2().copy(chargeState = state))).details.firstOrNull { it.label == "Charger" }?.value
+        assertThat(charger(ChargeState.UNPLUGGED)).isEqualTo("Unplugged")
+        // Kept shorter than "Charging complete", which fits one line. A longer value wrapped on a round screen.
+        assertThat(charger(ChargeState.PLUGGED_IDLE)).isEqualTo("Plugged in, idle")
+        assertThat(charger(ChargeState.CHARGING)).isEqualTo("Charging")
+        assertThat(charger(ChargeState.COMPLETE)).isEqualTo("Charging complete")
+        assertThat(charger(ChargeState.FAULT)).isEqualTo("Fault")
+        assertThat(charger(ChargeState.UNKNOWN)).isNull()
+        assertThat(charger(null)).isNull()
+    }
+
     @Test fun `time left is shown only while charging and only when valid`() {
         fun rows(s: VehicleSnapshot) = reduce(fresh(s)).details.map { it.label }
         assertThat(rows(r2())).contains("Time left")

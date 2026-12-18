@@ -1,7 +1,6 @@
 package dev.zuba.rivian.ui
 
 import android.view.HapticFeedbackConstants
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -109,12 +108,17 @@ fun DetailsScreen(
                 }
                 items(state.details.size, key = { "detail-" + state.details[it].label }) { index ->
                     val row = state.details[index]
-                    Row(
-                        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
                         Text(row.label, color = Secondary, style = MaterialTheme.typography.bodyMedium)
-                        Text(row.value, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.width(8.dp))
+                        // The value takes what the label leaves and stays against the right edge,
+                        // so one too long for the line wraps there instead of touching the label.
+                        Text(
+                            text = row.value,
+                            textAlign = TextAlign.End,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
                 item(key = "last-read") {

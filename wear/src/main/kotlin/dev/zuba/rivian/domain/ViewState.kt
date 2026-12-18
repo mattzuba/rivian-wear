@@ -239,7 +239,7 @@ object ViewStateReducer {
         if (s.targetTemp != null && unit != null) add(DetailRow("Climate target", "${s.targetTemp}$unit"))
         when (s.chargeState) {
             ChargeState.UNPLUGGED -> add(DetailRow("Charger", "Unplugged"))
-            ChargeState.PLUGGED_IDLE -> add(DetailRow("Charger", "Plugged in, not charging"))
+            ChargeState.PLUGGED_IDLE -> add(DetailRow("Charger", "Plugged in, idle"))
             ChargeState.CHARGING -> add(DetailRow("Charger", "Charging"))
             ChargeState.COMPLETE -> add(DetailRow("Charger", "Charging complete"))
             ChargeState.FAULT -> add(DetailRow("Charger", "Fault"))
