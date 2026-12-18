@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The demo build is always labelled as such so sample data is never mistaken for a real vehicle. -->
+    <string name="app_name">Rivian Demo</string>
+    <string name="tile_label">Rivian Demo</string>
+</resources>

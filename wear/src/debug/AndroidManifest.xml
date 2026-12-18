@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <!--
+            Compose's debug tooling adds an exported activity for deploying previews to a device.
+            Studio's in-editor previews do not need it, so it is removed: the launcher activity
+            stays the only exported activity in every build.
+        -->
+        <activity
+            android:name="androidx.compose.ui.tooling.PreviewActivity"
+            tools:ignore="WearRecents"
+            tools:node="remove" />
+    </application>
+</manifest>

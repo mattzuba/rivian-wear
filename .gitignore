@@ -1,0 +1,27 @@
+# Gradle and build output
+.gradle/
+build/
+.kotlin/
+
+# Hand-off builds made for a specific sign-in identity
+dist/
+
+# Android Studio
+.idea/
+*.iml
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing and secrets: never commit
+*.jks
+*.keystore
+keystore.properties
+
+# Local Home Assistant mappings (Milestone 2): keep private
+home-assistant/*.local.yaml
+home-assistant/*.local.md
+
+.DS_Store
+CLAUDE.md

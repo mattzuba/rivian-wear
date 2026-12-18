@@ -1,0 +1,246 @@
+package dev.zuba.rivian.domain
+
+import com.google.common.truth.Truth.assertThat
+import dev.zuba.rivian.testing.NOW
+import dev.zuba.rivian.testing.UTC_FORMATTER
+import dev.zuba.rivian.testing.r2
+import dev.zuba.rivian.testing.r2Comfort
+import java.time.Duration
+import java.time.ZoneOffset
+import org.junit.Test
+
+class ViewStateReducerTest {
+
+    private fun fresh(snapshot: VehicleSnapshot?, issue: ReadIssue? = null, age: Duration = Duration.ZERO) =
+        VehicleData(SetupState.CONFIGURED, snapshot, NOW.minus(age), issue)
+
+    private fun reduce(data: VehicleData, command: CommandStatus = CommandStatus.Idle, secure: Boolean = true) =
+        ViewStateReducer.reduce(data, command, NOW, secure, UTC_FORMATTER)
+
+    @Test fun `headline shows charge and range with units`() {
+        val state = reduce(fresh(r2()))
+        assertThat(state.headline).isEqualTo("76% · 218 mi")
+        assertThat(state.status).isEqualTo(StatusLine("Locked · Charging"))
+        assertThat(state.lastReadText).isEqualTo("4:12 PM")
+        assertThat(state.needsSetup).isFalse()
+    }
+
+    @Test fun `battery ring fraction for 0, 50, 80, 100 and unknown are all distinct`() {
+        fun ring(pct: Int?) = reduce(fresh(r2().copy(batteryPct = pct))).ringFraction
+        assertThat(ring(0)).isEqualTo(0f)
+        assertThat(ring(50)).isEqualTo(0.5f)
+        assertThat(ring(80)).isEqualTo(0.8f)
+        assertThat(ring(100)).isEqualTo(1f)
+        assertThat(ring(null)).isNull()
+
+        assertThat(ringSweepDegrees(0f)).isEqualTo(0f)
+        assertThat(ringSweepDegrees(0.5f)).isEqualTo(180f)
+        assertThat(ringSweepDegrees(0.8f)).isEqualTo(288f)
+        assertThat(ringSweepDegrees(1f)).isEqualTo(360f)
+        assertThat(ringSweepDegrees(null)).isNull()
+    }
+
+    @Test fun `the ring is never scaled to the charge limit`() {
+        // 80% with an 80% limit is four fifths of the circle, not a full ring.
+        val state = reduce(fresh(r2().copy(batteryPct = 80, chargeLimitPct = 80)))
+        assertThat(state.ringFraction).isEqualTo(0.8f)
+    }
+
+    @Test fun `zero stays zero and missing stays unknown`() {
+        assertThat(reduce(fresh(r2().copy(batteryPct = 0, rangeValue = 0))).headline).isEqualTo("0% · 0 mi")
+        val missing = reduce(fresh(r2().copy(batteryPct = null)))
+        assertThat(missing.headline).isEqualTo("— · 218 mi")
+        assertThat(missing.contentDescription).contains("Battery unknown")
+    }
+
+    @Test fun `out of range charge is treated as unknown, not clamped`() {
+        assertThat(reduce(fresh(r2().copy(batteryPct = 140))).ringFraction).isNull()
+        assertThat(reduce(fresh(r2().copy(batteryPct = -3))).headline).startsWith("—")
+    }
+
+    @Test fun `metric units are shown as reported and range without a unit is not shown`() {
+        val metric = r2().copy(rangeValue = 351, rangeUnit = DistanceUnit.KILOMETERS, cabinTemp = 40, targetTemp = 22, tempUnit = TempUnit.CELSIUS)
+        val state = reduce(fresh(metric))
+        assertThat(state.headline).isEqualTo("76% · 351 km")
+        assertThat(state.details).contains(DetailRow("Cabin", "40°C"))
+        assertThat(reduce(fresh(r2().copy(rangeUnit = null))).headline).isEqualTo("76%")
+    }
+
+    @Test fun `a missing optional sensor does not suppress unrelated data`() {
+        val partial = r2().copy(rangeValue = null, cabinTemp = null, chargeState = null, frunkState = null, supportedActions = setOf(VehicleAction.LOCK, VehicleAction.UNLOCK), allowedActions = setOf(VehicleAction.UNLOCK))
+        val state = reduce(fresh(partial))
+        assertThat(state.headline).isEqualTo("76%")
+        assertThat(state.status.text).isEqualTo("Locked")
+        assertThat(state.controls.map { it.id }).containsExactly(ControlId.CLIMATE, ControlId.LOCK, ControlId.REAR).inOrder()
+        assertThat(state.details.map { it.label }).doesNotContain("Cabin")
+    }
+
+    @Test fun `plugged in but idle is distinguished from charging`() {
+        assertThat(reduce(fresh(r2().copy(chargeState = ChargeState.PLUGGED_IDLE))).status.text).isEqualTo("Locked · Plugged in")
+        assertThat(reduce(fresh(r2().copy(chargeState = ChargeState.CHARGING))).status.text).isEqualTo("Locked · Charging")
+        assertThat(reduce(fresh(r2().copy(chargeState = ChargeState.UNPLUGGED))).status.text).isEqualTo("Locked")
+    }
+
+    @Test fun `a known fault is a warning`() {
+        val state = reduce(fresh(r2().copy(chargeState = ChargeState.FAULT)))
+        assertThat(state.status).isEqualTo(StatusLine("Locked · Charge fault", warning = true))
+    }
+
+    @Test fun `time left is shown only while charging and only when valid`() {
+        fun rows(s: VehicleSnapshot) = reduce(fresh(s)).details.map { it.label }
+        assertThat(rows(r2())).contains("Time left")
+        assertThat(rows(r2().copy(chargeState = ChargeState.PLUGGED_IDLE))).doesNotContain("Time left")
+        assertThat(rows(r2().copy(chargeMinutesLeft = 0))).doesNotContain("Time left")
+        assertThat(reduce(fresh(r2().copy(chargeMinutesLeft = 95))).details).contains(DetailRow("Time left", "1 h 35 min"))
+    }
+
+    @Test fun `charging speed is shown in the status and in details, only while charging`() {
+        fun state(kw: Double?, charge: ChargeState = ChargeState.CHARGING) = reduce(fresh(r2().copy(chargePowerKw = kw, chargeState = charge)))
+        assertThat(state(11.5).status).isEqualTo(StatusLine("Locked • Charging 11.5 kW"))
+        assertThat(state(11.5).details).contains(DetailRow("Charging speed", "11.5 kW"))
+        assertThat(state(48.0).status.text).isEqualTo("Locked • Charging 48 kW")
+        assertThat(state(7.24).status.text).isEqualTo("Locked • Charging 7.2 kW")
+        assertThat(state(187.4).status.text).isEqualTo("Locked • Charging 187 kW")
+        // Nothing flowing yet, or not reported: plain "Charging", never "0 kW".
+        for (kw in listOf(null, 0.0, 0.04)) {
+            assertThat(state(kw).status.text).isEqualTo("Locked · Charging")
+            assertThat(state(kw).details.map { it.label }).doesNotContain("Charging speed")
+        }
+        // With no lock state the charging part stands alone.
+        assertThat(reduce(fresh(r2(lock = null).copy(chargePowerKw = 11.5))).status.text).isEqualTo("Charging 11.5 kW")
+        // A leftover number while not charging is not shown.
+        for (charge in listOf(ChargeState.PLUGGED_IDLE, ChargeState.COMPLETE, ChargeState.UNPLUGGED, ChargeState.FAULT)) {
+            assertThat(state(11.5, charge).status.text).doesNotContain("kW")
+            assertThat(state(11.5, charge).details.map { it.label }).doesNotContain("Charging speed")
+        }
+    }
+
+    @Test fun `the software version is a details row only when reported`() {
+        assertThat(reduce(fresh(r2().copy(softwareVersion = "2026.46.0"))).details).contains(DetailRow("Software", "2026.46.0"))
+        assertThat(reduce(fresh(r2())).details.map { it.label }).doesNotContain("Software")
+        assertThat(reduce(fresh(r2().copy(softwareVersion = " "))).details.map { it.label }).doesNotContain("Software")
+    }
+
+    @Test fun `heat and alarm controls never take a tile slot`() {
+        val full = reduce(fresh(r2Comfort()))
+        assertThat(full.controls.map { it.id }).containsAtLeast(ControlId.STEERING_HEAT, ControlId.SEAT_HEAT, ControlId.ALARM)
+        assertThat(full.tileControls.map { it.id }).containsExactly(ControlId.CLIMATE, ControlId.LOCK).inOrder()
+        // Even on a vehicle with nothing else to show there.
+        val only = VehicleSnapshot(steeringHeat = false, driverSeatHeat = HeatLevel.OFF, alarmSounding = false)
+        assertThat(reduce(fresh(only)).controls).hasSize(3)
+        assertThat(reduce(fresh(only)).tileControls).isEmpty()
+    }
+
+    @Test fun `a recent read of a stale vehicle still warns and offers nothing`() {
+        val state = reduce(fresh(r2(lock = LockState.UNLOCKED).copy(health = VehicleHealth.STALE)))
+        assertThat(state.status).isEqualTo(StatusLine("Vehicle data stale", warning = true))
+        assertThat(state.controls.map { it.press }.distinct()).containsExactly(Press.None)
+        // The read itself was recent, so the footer time is not flagged.
+        assertThat(state.lastReadWarning).isFalse()
+    }
+
+    @Test fun `unknown freshness stays read only`() {
+        val state = reduce(fresh(r2(lock = LockState.UNLOCKED).copy(health = VehicleHealth.UNKNOWN)))
+        assertThat(state.status.text).isEqualTo("Freshness unknown")
+        assertThat(state.controls.map { it.press }.distinct()).containsExactly(Press.None)
+    }
+
+    @Test fun `offline keeps cached values, warns and offers nothing`() {
+        val state = reduce(fresh(r2(lock = LockState.UNLOCKED), ReadIssue.OFFLINE, age = Duration.ofMinutes(50)))
+        assertThat(state.headline).isEqualTo("76% · 218 mi")
+        assertThat(state.status).isEqualTo(StatusLine("HA offline", warning = true))
+        assertThat(state.lastReadText).isEqualTo("3:22 PM")
+        assertThat(state.lastReadWarning).isTrue()
+        assertThat(state.controls.map { it.press }.distinct()).containsExactly(Press.None)
+    }
+
+    @Test fun `each read failure has its own message`() {
+        fun text(issue: ReadIssue) = reduce(fresh(r2(), issue)).status.text
+        assertThat(ReadIssue.entries.map(::text).distinct()).hasSize(ReadIssue.entries.size)
+        assertThat(text(ReadIssue.AUTH_EXPIRED)).isEqualTo("Sign in again")
+        assertThat(text(ReadIssue.MISSING_PACKAGE)).isEqualTo("HA package missing")
+    }
+
+    @Test fun `thirty minutes without a read turns the state stale`() {
+        val justFresh = reduce(fresh(r2(lock = LockState.UNLOCKED), age = Duration.ofMinutes(29)))
+        assertThat(justFresh.controls.first { it.id == ControlId.LOCK }.press).isEqualTo(Press.OneTap(VehicleAction.LOCK))
+        assertThat(justFresh.staleAt).isEqualTo(NOW.plus(Duration.ofMinutes(1)))
+
+        val stale = reduce(fresh(r2(lock = LockState.UNLOCKED), age = Duration.ofMinutes(30)))
+        assertThat(stale.status).isEqualTo(StatusLine("Not updated recently", warning = true))
+        assertThat(stale.controls.map { it.press }.distinct()).containsExactly(Press.None)
+        assertThat(stale.staleAt).isNull()
+        assertThat(stale.lastReadWarning).isTrue()
+    }
+
+    @Test fun `older reads include the date`() {
+        val state = reduce(fresh(r2(), ReadIssue.OFFLINE, age = Duration.ofHours(49)))
+        assertThat(state.lastReadText).isEqualTo("Dec 14, 3:12 PM")
+    }
+
+    @Test fun `twenty-four hour watches get twenty-four hour times`() {
+        val formatter = ReadTimeFormatter(ZoneOffset.UTC, use24Hour = true)
+        assertThat(formatter.format(NOW, NOW)).isEqualTo("16:12")
+    }
+
+    @Test fun `an unsupported schema blocks controls and asks for an update`() {
+        val state = reduce(fresh(r2(lock = LockState.UNLOCKED).copy(schemaVersion = 2)))
+        assertThat(state.status).isEqualTo(StatusLine("Update this app", warning = true))
+        assertThat(state.controls.map { it.press }.distinct()).containsExactly(Press.None)
+    }
+
+    @Test fun `a missing or older schema points at the Home Assistant package, not the app`() {
+        for (version in listOf(0, -1)) {
+            val state = reduce(fresh(r2(lock = LockState.UNLOCKED).copy(schemaVersion = version)))
+            assertThat(state.status).isEqualTo(StatusLine("Check HA package", warning = true))
+            assertThat(state.controls.map { it.press }.distinct()).containsExactly(Press.None)
+        }
+    }
+
+    @Test fun `an unreadable reply from Home Assistant is its own warning and offers nothing`() {
+        val state = reduce(fresh(r2(lock = LockState.UNLOCKED), issue = ReadIssue.BAD_RESPONSE))
+        assertThat(state.status).isEqualTo(StatusLine("Unexpected HA reply", warning = true))
+        assertThat(state.controls.map { it.press }.distinct()).containsExactly(Press.None)
+    }
+
+    @Test fun `not configured shows setup and nothing else`() {
+        val state = reduce(VehicleData())
+        assertThat(state.needsSetup).isTrue()
+        assertThat(state.controls).isEmpty()
+        assertThat(state.ringFraction).isNull()
+    }
+
+    @Test fun `a vehicle with no controls still gets its readings`() {
+        val telemetry = VehicleSnapshot(batteryPct = 64, rangeValue = 190, rangeUnit = DistanceUnit.MILES)
+        val state = reduce(fresh(telemetry))
+        assertThat(state.headline).isEqualTo("64% · 190 mi")
+        assertThat(state.controls).isEmpty()
+        assertThat(state.controlsNote).isNull()
+    }
+
+    @Test fun `the tile shows the first two controls in fixed order`() {
+        assertThat(reduce(fresh(r2())).tileControls.map { it.id }).containsExactly(ControlId.CLIMATE, ControlId.LOCK).inOrder()
+    }
+
+    @Test fun `a locked watch gets status only controls and an explanation`() {
+        val state = reduce(fresh(r2(lock = LockState.UNLOCKED)), secure = false)
+        assertThat(state.controls.map { it.press }.distinct()).containsExactly(Press.None)
+        assertThat(state.controlsNote).contains("screen lock")
+    }
+
+    @Test fun `command progress and failures are reported distinctly`() {
+        val data = fresh(r2())
+        assertThat(reduce(data, CommandStatus.Pending(VehicleAction.CLIMATE_START, NOW)).status).isEqualTo(StatusLine("Starting climate…"))
+        assertThat(reduce(data, CommandStatus.NotConfirmed(VehicleAction.CLIMATE_START)).status)
+            .isEqualTo(StatusLine("Not confirmed • Check status", warning = true))
+        assertThat(reduce(data, CommandStatus.Rejected(VehicleAction.LOCK, "Not available now")).status.text).isEqualTo("Not sent • Not available now")
+        assertThat(reduce(data, CommandStatus.Offline(VehicleAction.LOCK)).status.text).isEqualTo("Not sent • HA offline")
+        // An observed result shows the vehicle's own state, not a claim that we caused it.
+        assertThat(reduce(data, CommandStatus.Observed(VehicleAction.LOCK)).status).isEqualTo(StatusLine("Locked · Charging"))
+    }
+
+    @Test fun `an unconfirmed command blocks further attempts`() {
+        val state = reduce(fresh(r2(lock = LockState.UNLOCKED)), CommandStatus.NotConfirmed(VehicleAction.LOCK))
+        assertThat(state.controls.map { it.press }.distinct()).containsExactly(Press.None)
+    }
+}

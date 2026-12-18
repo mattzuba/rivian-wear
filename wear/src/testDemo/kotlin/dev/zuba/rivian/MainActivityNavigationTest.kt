@@ -1,0 +1,164 @@
+package dev.zuba.rivian
+
+import android.content.Context
+import android.content.Intent
+import android.os.Looper
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.common.truth.Truth.assertThat
+import dev.zuba.rivian.demo.DemoBackend
+import dev.zuba.rivian.domain.ControlId
+import dev.zuba.rivian.domain.VehicleAction
+import dev.zuba.rivian.ui.MainActivity
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+
+/**
+ * Launches the real activity the way a tile, a launcher or another app could, and checks
+ * that no combination of intents, repeats or recreation ever asks for a vehicle command.
+ */
+@RunWith(RobolectricTestRunner::class)
+class MainActivityNavigationTest {
+
+    @get:Rule val compose = createEmptyComposeRule()
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val backend get() = context.container.repository as DemoBackend
+
+    private fun intent(dest: String?, control: String? = null, vararg extra: Pair<String, String>) =
+        Intent(context, MainActivity::class.java).apply {
+            if (dest != null) putExtra(NavHint.EXTRA_DEST, dest)
+            if (control != null) putExtra(NavHint.EXTRA_CONTROL, control)
+            extra.forEach { (key, value) -> putExtra(key, value) }
+        }
+
+    /**
+     * Hands a new intent to the running activity, as the system does when the tile (or anything
+     * else) starts it again. Calling startActivity would only record the intent in this test
+     * environment, without the activity ever seeing it.
+     */
+    private fun deliver(activity: MainActivity, intent: Intent) =
+        InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(activity, intent)
+
+    private fun settle() = repeat(5) { shadowOf(Looper.getMainLooper()).idle() }
+
+    @Test fun `opening, re-opening and recreating the app never sends a command`() {
+        // Unlocked: Lock is a one-tap action, the easiest thing to trigger by accident.
+        runBlocking { backend.selectScenario("r2_unlocked") }
+
+        val intents = listOf(
+            intent(null),
+            intent("details"),
+            intent("setup"),
+            intent("confirm", ControlId.LOCK.name),
+            intent("confirm", ControlId.REAR.name),
+            intent("confirm", ControlId.FRUNK.name),
+            intent("confirm", ControlId.CLIMATE.name),
+            // Things an outside app might try: action names and extra keys the app does not define.
+            intent("lock"),
+            intent("unlock", "LOCK"),
+            intent("confirm", "unlock"),
+            intent("details", "LOCK", "command" to "lock", "action" to "unlock", "confirmed" to "true"),
+            intent("frunk_close"),
+        )
+
+        for (first in intents) {
+            ActivityScenario.launch<MainActivity>(first).use { scenario ->
+                settle()
+                scenario.recreate()
+                settle()
+                for (next in intents) {
+                    scenario.onActivity { deliver(it, next) }
+                    settle()
+                }
+                scenario.moveToState(Lifecycle.State.CREATED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                settle()
+            }
+        }
+
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `the confirmation screen for unlock sends nothing until its button is pressed`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("confirm", ControlId.LOCK.name)).use { scenario ->
+            settle()
+            repeat(3) {
+                scenario.recreate()
+                settle()
+            }
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    // ---- Where the confirmation screen returns to ----
+
+    private fun waitFor(what: String, condition: () -> Boolean) {
+        repeat(200) {
+            if (condition()) return
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
+            compose.waitForIdle()
+        }
+        throw AssertionError("Timed out waiting for $what")
+    }
+
+    private fun finishing(scenario: ActivityScenario<MainActivity>): Boolean {
+        var finishing = false
+        scenario.onActivity { finishing = it.isFinishing }
+        return finishing
+    }
+
+    @Test fun `confirming an unlock opened from the tile sends once and returns to the tile`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("confirm", ControlId.LOCK.name)).use { scenario ->
+            compose.onNodeWithText("Unlock vehicle").performClick()
+            // The app closes, which is what puts the tile back on screen.
+            waitFor("the activity to finish") { finishing(scenario) }
+        }
+        assertThat(backend.sentCommands.value).containsExactly(VehicleAction.UNLOCK)
+    }
+
+    @Test fun `cancelling a confirmation opened from the tile returns to the tile and sends nothing`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("confirm", ControlId.LOCK.name)).use { scenario ->
+            compose.onNodeWithText("Cancel").performClick()
+            waitFor("the activity to finish") { finishing(scenario) }
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `a confirmation opened from details returns to details`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use { scenario ->
+            compose.onNodeWithText("Vehicle · Locked").performScrollTo().performClick()
+            compose.onNodeWithText("Unlock vehicle").performClick()
+            waitFor("details to return") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            assertThat(scenario.state).isEqualTo(Lifecycle.State.RESUMED)
+            compose.onNodeWithText("Unlock vehicle").assertDoesNotExist()
+        }
+        assertThat(backend.sentCommands.value).containsExactly(VehicleAction.UNLOCK)
+    }
+
+    @Test fun `after returning to the tile, opening the app again shows details, not the old confirmation`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("confirm", ControlId.LOCK.name)).use { scenario ->
+            // A details hint arrives while the stand-alone confirmation is showing.
+            scenario.onActivity { deliver(it, intent("details")) }
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Unlock vehicle").assertDoesNotExist()
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+}

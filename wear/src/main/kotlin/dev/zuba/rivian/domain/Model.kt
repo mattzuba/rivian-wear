@@ -1,0 +1,130 @@
+package dev.zuba.rivian.domain
+
+import java.time.Instant
+
+/** Highest snapshot schema this build understands. A newer schema blocks controls. */
+const val SUPPORTED_SCHEMA_VERSION = 1
+
+enum class LockState { LOCKED, UNLOCKED, LOCKING, UNLOCKING, JAMMED, UNKNOWN }
+
+enum class ClosureState { OPEN, CLOSED, OPENING, CLOSING, UNKNOWN, UNAVAILABLE }
+
+enum class ChargeState { UNPLUGGED, PLUGGED_IDLE, CHARGING, COMPLETE, FAULT, UNKNOWN }
+
+enum class RearKind { LIFTGATE, TAILGATE, NONE }
+
+/** A heated seat's setting as the vehicle reports it. */
+enum class HeatLevel { OFF, LOW, MEDIUM, HIGH }
+
+/** Update health reported by the Home Assistant snapshot sensor, not by this app. */
+enum class VehicleHealth { OK, STALE, UNKNOWN }
+
+enum class DistanceUnit(val label: String) { MILES("mi"), KILOMETERS("km") }
+
+enum class TempUnit(val label: String) { FAHRENHEIT("°F"), CELSIUS("°C") }
+
+/**
+ * The complete, fixed list of commands this app can ever request. Anything else in
+ * Home Assistant data is ignored. There is deliberately no frunk-close and no
+ * tailgate-close entry.
+ */
+enum class VehicleAction(val wire: String) {
+    CLIMATE_START("climate_start"),
+    CLIMATE_STOP("climate_stop"),
+    LOCK("lock"),
+    UNLOCK("unlock"),
+    LIFTGATE_OPEN("liftgate_open"),
+    LIFTGATE_CLOSE("liftgate_close"),
+    TAILGATE_DROP("tailgate_drop"),
+    FRUNK_OPEN("frunk_open"),
+    STEERING_HEAT_ON("steering_heat_on"),
+    STEERING_HEAT_OFF("steering_heat_off"),
+    DRIVER_SEAT_HEAT_ON("driver_seat_heat_on"),
+    DRIVER_SEAT_HEAT_OFF("driver_seat_heat_off"),
+    ALARM_ON("alarm_on"),
+    ALARM_OFF("alarm_off");
+
+    companion object {
+        /** Unknown strings (including "frunk_close") map to null and grant nothing. */
+        fun fromWire(wire: String): VehicleAction? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/**
+ * One vehicle's normalized state as read from `sensor.rivian_watch_snapshot`.
+ * Null always means "not reported"; it is never coerced to zero, unlocked or stopped.
+ */
+data class VehicleSnapshot(
+    val schemaVersion: Int = SUPPORTED_SCHEMA_VERSION,
+    val health: VehicleHealth = VehicleHealth.OK,
+    val vehicleModel: String? = null,
+    val rearKind: RearKind = RearKind.NONE,
+    val supportedActions: Set<VehicleAction> = emptySet(),
+    val allowedActions: Set<VehicleAction> = emptySet(),
+    val batteryPct: Int? = null,
+    val rangeValue: Int? = null,
+    val rangeUnit: DistanceUnit? = null,
+    val lockState: LockState? = null,
+    val rearState: ClosureState? = null,
+    val frunkState: ClosureState? = null,
+    val chargeState: ChargeState? = null,
+    val chargeLimitPct: Int? = null,
+    val chargeMinutesLeft: Int? = null,
+    /** Power going into the battery right now, in kW. Only reported while charging. */
+    val chargePowerKw: Double? = null,
+    val cabinTemp: Int? = null,
+    val targetTemp: Int? = null,
+    val tempUnit: TempUnit? = null,
+    val preconditioning: Boolean? = null,
+    val steeringHeat: Boolean? = null,
+    val driverSeatHeat: HeatLevel? = null,
+    val alarmSounding: Boolean? = null,
+    val softwareVersion: String? = null,
+) {
+    val schemaSupported: Boolean get() = schemaVersion == SUPPORTED_SCHEMA_VERSION
+}
+
+enum class SetupState { NOT_CONFIGURED, CONFIGURED }
+
+/** Why the most recent read attempt failed. Null on [VehicleData] means it succeeded. */
+enum class ReadIssue {
+    OFFLINE,
+    AUTH_EXPIRED,
+    /** Something in front of Home Assistant (a proxy or access policy) answered instead of it. */
+    PROXY_AUTH,
+    MISSING_PACKAGE,
+    RATE_LIMITED,
+    /** Home Assistant answered, but not with a snapshot this app can read. */
+    BAD_RESPONSE,
+}
+
+/** Everything the cache holds: last good snapshot plus how the last read went. */
+data class VehicleData(
+    val setup: SetupState = SetupState.NOT_CONFIGURED,
+    val snapshot: VehicleSnapshot? = null,
+    /** Time of the last successful Home Assistant read. Not a vehicle sample time. */
+    val lastReadAt: Instant? = null,
+    val readIssue: ReadIssue? = null,
+)
+
+/** Result of asking Home Assistant to run one command. Accepted is a request, not proof. */
+sealed interface SendResult {
+    data object Accepted : SendResult
+    data class Rejected(val reason: String) : SendResult
+    data object Offline : SendResult
+    /** The request may or may not have reached Home Assistant. Reconcile by reading only. */
+    data object Ambiguous : SendResult
+}
+
+/** Lifecycle of the single in-flight user decision. Never a queue. */
+sealed interface CommandStatus {
+    data object Idle : CommandStatus
+    data class Pending(val action: VehicleAction, val dispatchedAt: Instant) : CommandStatus
+    data class Observed(val action: VehicleAction) : CommandStatus
+    data class NotConfirmed(val action: VehicleAction) : CommandStatus
+    data class Rejected(val action: VehicleAction, val reason: String) : CommandStatus
+    data class Offline(val action: VehicleAction) : CommandStatus
+}
+
+/** Names are stored in tap tokens and navigation hints: add at the end, never rename. */
+enum class ControlId { CLIMATE, LOCK, REAR, FRUNK, STEERING_HEAT, SEAT_HEAT, ALARM }

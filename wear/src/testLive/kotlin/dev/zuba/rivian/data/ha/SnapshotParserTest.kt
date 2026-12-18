@@ -1,0 +1,298 @@
+package dev.zuba.rivian.data.ha
+
+import com.google.common.truth.Truth.assertThat
+import dev.zuba.rivian.domain.ChargeState
+import dev.zuba.rivian.domain.ClosureState
+import dev.zuba.rivian.domain.DistanceUnit
+import dev.zuba.rivian.domain.HeatLevel
+import dev.zuba.rivian.domain.LockState
+import dev.zuba.rivian.domain.RearKind
+import dev.zuba.rivian.domain.TempUnit
+import dev.zuba.rivian.domain.VehicleAction
+import dev.zuba.rivian.domain.VehicleHealth
+import org.junit.Test
+
+class SnapshotParserTest {
+
+    private fun parse(attributes: String, state: String = "\"ok\"") =
+        SnapshotParser.parse("""{"entity_id":"sensor.rivian_watch_snapshot","state":$state,"attributes":{$attributes}}""")!!
+
+    @Test fun `the build plan's example R2 response parses field for field`() {
+        val snapshot = SnapshotParser.parse(Fixtures.R2_EXAMPLE)!!
+        assertThat(snapshot.schemaVersion).isEqualTo(1)
+        assertThat(snapshot.schemaSupported).isTrue()
+        assertThat(snapshot.health).isEqualTo(VehicleHealth.OK)
+        assertThat(snapshot.vehicleModel).isEqualTo("R2")
+        assertThat(snapshot.rearKind).isEqualTo(RearKind.LIFTGATE)
+        assertThat(snapshot.supportedActions).containsExactly(
+            VehicleAction.CLIMATE_START, VehicleAction.CLIMATE_STOP, VehicleAction.LOCK, VehicleAction.UNLOCK,
+            VehicleAction.LIFTGATE_OPEN, VehicleAction.LIFTGATE_CLOSE, VehicleAction.FRUNK_OPEN,
+        )
+        assertThat(snapshot.allowedActions).containsExactly(VehicleAction.CLIMATE_START)
+        assertThat(snapshot.batteryPct).isEqualTo(76)
+        assertThat(snapshot.rangeValue).isEqualTo(218)
+        assertThat(snapshot.rangeUnit).isEqualTo(DistanceUnit.MILES)
+        assertThat(snapshot.lockState).isEqualTo(LockState.LOCKED)
+        assertThat(snapshot.rearState).isEqualTo(ClosureState.CLOSED)
+        assertThat(snapshot.frunkState).isEqualTo(ClosureState.OPEN)
+        assertThat(snapshot.chargeState).isEqualTo(ChargeState.CHARGING)
+        assertThat(snapshot.chargeLimitPct).isEqualTo(80)
+        assertThat(snapshot.chargeMinutesLeft).isEqualTo(42)
+        assertThat(snapshot.cabinTemp).isEqualTo(104)
+        assertThat(snapshot.targetTemp).isEqualTo(72)
+        assertThat(snapshot.tempUnit).isEqualTo(TempUnit.FAHRENHEIT)
+        assertThat(snapshot.preconditioning).isFalse()
+    }
+
+    @Test fun `the example package before mapping reads as nothing known and nothing offered`() {
+        val snapshot = SnapshotParser.parse(Fixtures.RENDERED_UNTOUCHED_PACKAGE)!!
+        assertThat(snapshot.health).isEqualTo(VehicleHealth.UNKNOWN)
+        assertThat(snapshot.schemaSupported).isTrue()
+        assertThat(snapshot.supportedActions).isEmpty()
+        assertThat(snapshot.allowedActions).isEmpty()
+        assertThat(snapshot.batteryPct).isNull()
+        assertThat(snapshot.rangeValue).isNull()
+        assertThat(snapshot.lockState).isEqualTo(LockState.UNKNOWN)
+        assertThat(snapshot.frunkState).isEqualTo(ClosureState.UNKNOWN)
+        assertThat(snapshot.chargeState).isEqualTo(ChargeState.UNKNOWN)
+        assertThat(snapshot.rearKind).isEqualTo(RearKind.NONE)
+        assertThat(snapshot.rearState).isNull()
+        assertThat(snapshot.preconditioning).isNull()
+        assertThat(snapshot.vehicleModel).isNull()
+        assertThat(listOf(snapshot.chargePowerKw, snapshot.steeringHeat, snapshot.driverSeatHeat, snapshot.alarmSounding, snapshot.softwareVersion))
+            .containsExactly(null, null, null, null, null)
+    }
+
+    @Test fun `the example package mapped to an R2 reads the same as the build plan's example`() {
+        val rendered = SnapshotParser.parse(Fixtures.RENDERED_R2_PACKAGE)!!
+        val planned = SnapshotParser.parse(Fixtures.R2_EXAMPLE)!!
+        // The package allows nothing by default. Since the plan was written it also reports
+        // charging power, heat, alarm and software version, and can list six more actions.
+        val added = setOf(
+            VehicleAction.STEERING_HEAT_ON, VehicleAction.STEERING_HEAT_OFF, VehicleAction.DRIVER_SEAT_HEAT_ON,
+            VehicleAction.DRIVER_SEAT_HEAT_OFF, VehicleAction.ALARM_ON, VehicleAction.ALARM_OFF,
+        )
+        assertThat(rendered).isEqualTo(
+            planned.copy(
+                allowedActions = emptySet(),
+                supportedActions = planned.supportedActions + added,
+                chargePowerKw = 11.5,
+                steeringHeat = false,
+                driverSeatHeat = HeatLevel.OFF,
+                alarmSounding = false,
+                softwareVersion = "2026.46.0",
+            ),
+        )
+    }
+
+    @Test fun `zero stays zero and missing stays unknown`() {
+        val snapshot = parse(""""schema_version":1,"battery_pct":0,"range_value":0,"range_unit":"mi"""")
+        assertThat(snapshot.batteryPct).isEqualTo(0)
+        assertThat(snapshot.rangeValue).isEqualTo(0)
+        assertThat(snapshot.lockState).isNull()
+        assertThat(snapshot.chargeState).isNull()
+        assertThat(snapshot.frunkState).isNull()
+        assertThat(snapshot.cabinTemp).isNull()
+        assertThat(snapshot.preconditioning).isNull()
+        assertThat(snapshot.chargeMinutesLeft).isNull()
+    }
+
+    @Test fun `unavailable readings never become a number`() {
+        val snapshot = parse(
+            """"schema_version":1,"battery_pct":"unavailable","range_value":null,"range_unit":"mi",
+               "charge_limit_pct":"unknown","charge_minutes_left":"","cabin_temp":"None","temp_unit":"°F",
+               "preconditioning":"off"""",
+        )
+        assertThat(snapshot.batteryPct).isNull()
+        assertThat(snapshot.rangeValue).isNull()
+        assertThat(snapshot.chargeLimitPct).isNull()
+        assertThat(snapshot.chargeMinutesLeft).isNull()
+        assertThat(snapshot.cabinTemp).isNull()
+        // Only a real boolean counts. Text is never read as "stopped".
+        assertThat(snapshot.preconditioning).isNull()
+    }
+
+    @Test fun `numbers written as text or with decimals are accepted, impossible ones are not`() {
+        val snapshot = parse(""""schema_version":"1","battery_pct":"76.4","range_value":350.6,"range_unit":"km","charge_limit_pct":140""")
+        assertThat(snapshot.schemaVersion).isEqualTo(1)
+        assertThat(snapshot.batteryPct).isEqualTo(76)
+        assertThat(snapshot.rangeValue).isEqualTo(351)
+        assertThat(snapshot.rangeUnit).isEqualTo(DistanceUnit.KILOMETERS)
+        assertThat(snapshot.chargeLimitPct).isNull()
+        assertThat(parse(""""schema_version":1,"battery_pct":-3""").batteryPct).isNull()
+    }
+
+    @Test fun `metric units are kept and an unknown unit is never guessed`() {
+        val metric = parse(""""schema_version":1,"range_value":350,"range_unit":"km","cabin_temp":21,"target_temp":20,"temp_unit":"°C"""")
+        assertThat(metric.rangeUnit).isEqualTo(DistanceUnit.KILOMETERS)
+        assertThat(metric.tempUnit).isEqualTo(TempUnit.CELSIUS)
+        assertThat(metric.cabinTemp).isEqualTo(21)
+
+        val unknown = parse(""""schema_version":1,"range_value":350,"range_unit":"furlongs","cabin_temp":21,"temp_unit":"K"""")
+        assertThat(unknown.rangeUnit).isNull()
+        assertThat(unknown.tempUnit).isNull()
+        assertThat(unknown.cabinTemp).isNull()
+    }
+
+    @Test fun `unexpected enum values become unknown, not a neighbouring state`() {
+        val snapshot = parse(
+            """"schema_version":1,"rear_kind":"liftgate","lock_state":"ajar","rear_state":"wobbling",
+               "frunk_state":"OPEN","charge_state":"charging_active"""",
+        )
+        assertThat(snapshot.lockState).isEqualTo(LockState.UNKNOWN)
+        assertThat(snapshot.rearState).isEqualTo(ClosureState.UNKNOWN)
+        assertThat(snapshot.frunkState).isEqualTo(ClosureState.UNKNOWN)
+        assertThat(snapshot.chargeState).isEqualTo(ChargeState.UNKNOWN)
+    }
+
+    @Test fun `every documented lock, closure and charge value is understood`() {
+        val locks = listOf("locked", "unlocked", "locking", "unlocking", "jammed", "unknown")
+        assertThat(locks.map { parse(""""lock_state":"$it"""").lockState }).containsExactlyElementsIn(LockState.entries).inOrder()
+        val closures = listOf("open", "closed", "opening", "closing", "unknown", "unavailable")
+        assertThat(closures.map { parse(""""frunk_state":"$it"""").frunkState }).containsExactlyElementsIn(ClosureState.entries).inOrder()
+        val charges = listOf("unplugged", "plugged_idle", "charging", "complete", "fault", "unknown")
+        assertThat(charges.map { parse(""""charge_state":"$it"""").chargeState }).containsExactlyElementsIn(ChargeState.entries).inOrder()
+    }
+
+    @Test fun `sensor state maps to health, and Home Assistant's own unknown and unavailable are handled`() {
+        assertThat(parse("", "\"ok\"").health).isEqualTo(VehicleHealth.OK)
+        assertThat(parse("", "\"stale\"").health).isEqualTo(VehicleHealth.STALE)
+        for (state in listOf("\"unknown\"", "\"unavailable\"", "\"OK\"", "\"\"", "null", "7")) {
+            assertThat(parse("", state).health).isEqualTo(VehicleHealth.UNKNOWN)
+        }
+    }
+
+    @Test fun `a missing, malformed or different schema version is unsupported`() {
+        assertThat(parse("").schemaSupported).isFalse()
+        assertThat(parse(""""schema_version":"one"""").schemaSupported).isFalse()
+        assertThat(parse(""""schema_version":1.5""").schemaSupported).isFalse()
+        assertThat(parse(""""schema_version":2""").schemaSupported).isFalse()
+        assertThat(parse(""""schema_version":2""").schemaVersion).isEqualTo(2)
+        assertThat(parse(""""schema_version":1""").schemaSupported).isTrue()
+    }
+
+    @Test fun `absent capability lists grant nothing`() {
+        val snapshot = parse(""""schema_version":1,"rear_kind":"liftgate","lock_state":"unlocked"""")
+        assertThat(snapshot.supportedActions).isEmpty()
+        assertThat(snapshot.allowedActions).isEmpty()
+        // A list of the wrong type grants nothing either.
+        assertThat(parse(""""supported_actions":"lock","allowed_actions":{"lock":true}""").supportedActions).isEmpty()
+    }
+
+    @Test fun `unknown commands and frunk close are ignored wherever they appear`() {
+        val snapshot = parse(
+            """"schema_version":1,"rear_kind":"liftgate",
+               "supported_actions":["lock","frunk_open","frunk_close","tailgate_close","toggle","honk",7,null],
+               "allowed_actions":["frunk_close","lock","toggle"]""",
+        )
+        assertThat(snapshot.supportedActions).containsExactly(VehicleAction.LOCK, VehicleAction.FRUNK_OPEN)
+        assertThat(snapshot.allowedActions).containsExactly(VehicleAction.LOCK)
+    }
+
+    @Test fun `an action is never allowed unless it is also supported`() {
+        val snapshot = parse(""""schema_version":1,"supported_actions":["lock"],"allowed_actions":["lock","unlock","climate_start"]""")
+        assertThat(snapshot.allowedActions).containsExactly(VehicleAction.LOCK)
+    }
+
+    @Test fun `an R1T offers only drop tailgate at the rear`() {
+        val snapshot = SnapshotParser.parse(Fixtures.R1T)!!
+        assertThat(snapshot.rearKind).isEqualTo(RearKind.TAILGATE)
+        assertThat(snapshot.supportedActions).contains(VehicleAction.TAILGATE_DROP)
+        assertThat(snapshot.supportedActions).containsNoneOf(VehicleAction.LIFTGATE_OPEN, VehicleAction.LIFTGATE_CLOSE)
+        assertThat(snapshot.rearState).isEqualTo(ClosureState.CLOSED)
+    }
+
+    @Test fun `rear actions for the wrong mechanism are dropped`() {
+        val tailgate = parse(""""schema_version":1,"rear_kind":"tailgate","supported_actions":["liftgate_open","liftgate_close","lock"]""")
+        assertThat(tailgate.supportedActions).containsExactly(VehicleAction.LOCK)
+        val liftgate = parse(""""schema_version":1,"rear_kind":"liftgate","supported_actions":["tailgate_drop","lock"]""")
+        assertThat(liftgate.supportedActions).containsExactly(VehicleAction.LOCK)
+    }
+
+    @Test fun `conflicting rear mappings remove every rear action but leave the rest`() {
+        for (kind in listOf("liftgate", "tailgate")) {
+            val snapshot = parse(
+                """"schema_version":1,"rear_kind":"$kind",
+                   "supported_actions":["liftgate_open","liftgate_close","tailgate_drop","lock","frunk_open"],
+                   "allowed_actions":["liftgate_open","tailgate_drop","lock"]""",
+            )
+            assertThat(snapshot.supportedActions).containsExactly(VehicleAction.LOCK, VehicleAction.FRUNK_OPEN)
+            assertThat(snapshot.allowedActions).containsExactly(VehicleAction.LOCK)
+        }
+    }
+
+    @Test fun `no mapped rear means no rear state and no rear command`() {
+        for (kind in listOf("\"none\"", "\"hatch\"", "null", "3")) {
+            val snapshot = parse(""""schema_version":1,"rear_kind":$kind,"rear_state":"closed","supported_actions":["liftgate_open","tailgate_drop","lock"]""")
+            assertThat(snapshot.rearKind).isEqualTo(RearKind.NONE)
+            assertThat(snapshot.rearState).isNull()
+            assertThat(snapshot.supportedActions).containsExactly(VehicleAction.LOCK)
+        }
+    }
+
+    @Test fun `anything that is not an entity state object is rejected whole`() {
+        assertThat(SnapshotParser.parse("")).isNull()
+        assertThat(SnapshotParser.parse("<html><body>Sign in</body></html>")).isNull()
+        assertThat(SnapshotParser.parse("[1,2,3]")).isNull()
+        assertThat(SnapshotParser.parse("""{"message":"Entity not found."}""")).isNull()
+        assertThat(SnapshotParser.parse("""{"state":"ok","attributes":""")).isNull()
+    }
+
+    @Test fun `a state with no attributes object is readable but offers nothing`() {
+        val snapshot = SnapshotParser.parse("""{"state":"unavailable","attributes":"oops"}""")!!
+        assertThat(snapshot.health).isEqualTo(VehicleHealth.UNKNOWN)
+        assertThat(snapshot.schemaSupported).isFalse()
+        assertThat(snapshot.supportedActions).isEmpty()
+    }
+
+    @Test fun `charging power, heat, alarm and software version are read exactly or not at all`() {
+        val full = parse(""""charge_power_kw":11.5,"steering_heat":true,"driver_seat_heat":"medium","alarm_sounding":false,"software_version":"2026.46.0"""")
+        assertThat(full.chargePowerKw).isEqualTo(11.5)
+        assertThat(full.steeringHeat).isTrue()
+        assertThat(full.driverSeatHeat).isEqualTo(HeatLevel.MEDIUM)
+        assertThat(full.alarmSounding).isFalse()
+        assertThat(full.softwareVersion).isEqualTo("2026.46.0")
+        assertThat(SnapshotParser.parse(SnapshotParser.encode(full))).isEqualTo(full)
+
+        val levels = listOf("off", "low", "medium", "high")
+        assertThat(levels.map { parse(""""driver_seat_heat":"$it"""").driverSeatHeat }).containsExactlyElementsIn(HeatLevel.entries).inOrder()
+        assertThat(parse(""""charge_power_kw":0""").chargePowerKw).isEqualTo(0.0)
+        assertThat(parse(""""charge_power_kw":"7.2"""").chargePowerKw).isEqualTo(7.2)
+
+        // Anything else is "not reported": never off, never on, never zero.
+        val odd = parse(""""charge_power_kw":"unavailable","steering_heat":"on","driver_seat_heat":"level_3","alarm_sounding":"off","software_version":2026""")
+        assertThat(odd.chargePowerKw).isNull()
+        assertThat(odd.steeringHeat).isNull()
+        assertThat(odd.driverSeatHeat).isNull()
+        assertThat(odd.alarmSounding).isNull()
+        assertThat(odd.softwareVersion).isNull()
+        for (bad in listOf("-1", "1001", "null", "true")) assertThat(parse(""""charge_power_kw":$bad""").chargePowerKw).isNull()
+        for (bad in listOf("1", "0", "null", "\"true\"")) {
+            assertThat(parse(""""steering_heat":$bad""").steeringHeat).isNull()
+            assertThat(parse(""""alarm_sounding":$bad""").alarmSounding).isNull()
+        }
+        assertThat(parse(""""software_version":"${"9".repeat(60)}"""").softwareVersion).hasLength(24)
+        val absent = parse("")
+        assertThat(listOf(absent.chargePowerKw, absent.steeringHeat, absent.driverSeatHeat, absent.alarmSounding, absent.softwareVersion))
+            .containsExactly(null, null, null, null, null)
+    }
+
+    @Test fun `the cached form round-trips and carries nothing beyond the known fields`() {
+        val withExtras = Fixtures.R2_EXAMPLE.replace(
+            "\"schema_version\": 1,",
+            "\"schema_version\": 1, \"vin\": \"SECRETVIN123\", \"latitude\": 33.4, \"friendly_name\": \"Private Name\",",
+        )
+        val snapshot = SnapshotParser.parse(withExtras)!!
+        val cached = SnapshotParser.encode(snapshot)
+        assertThat(SnapshotParser.parse(cached)).isEqualTo(snapshot)
+        assertThat(cached).doesNotContain("SECRETVIN123")
+        assertThat(cached).doesNotContain("latitude")
+        assertThat(cached).doesNotContain("Private Name")
+        assertThat(cached).doesNotContain("entity_id")
+    }
+
+    @Test fun `an empty snapshot round-trips without inventing values`() {
+        val snapshot = parse("", "\"unknown\"")
+        assertThat(SnapshotParser.parse(SnapshotParser.encode(snapshot))).isEqualTo(snapshot)
+    }
+}

@@ -1,0 +1,207 @@
+package dev.zuba.rivian.data.ha
+
+import dev.zuba.rivian.domain.ChargeState
+import dev.zuba.rivian.domain.ClosureState
+import dev.zuba.rivian.domain.DistanceUnit
+import dev.zuba.rivian.domain.HeatLevel
+import dev.zuba.rivian.domain.LockState
+import dev.zuba.rivian.domain.RearKind
+import dev.zuba.rivian.domain.TempUnit
+import dev.zuba.rivian.domain.VehicleAction
+import dev.zuba.rivian.domain.VehicleHealth
+import dev.zuba.rivian.domain.VehicleSnapshot
+import kotlin.math.roundToInt
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * Reads the JSON that Home Assistant returns for `sensor.rivian_watch_snapshot`.
+ *
+ * The rule throughout: a value is either exactly what the app expects, or it is "not
+ * reported". Nothing unexpected is ever turned into zero, unlocked, stopped, or an action.
+ * Unknown fields are ignored.
+ */
+object SnapshotParser {
+
+    private val REAR_ACTIONS = setOf(VehicleAction.LIFTGATE_OPEN, VehicleAction.LIFTGATE_CLOSE, VehicleAction.TAILGATE_DROP)
+    private val LIFTGATE_ACTIONS = setOf(VehicleAction.LIFTGATE_OPEN, VehicleAction.LIFTGATE_CLOSE)
+
+    /** Returns null if [body] is not a Home Assistant entity state object at all. */
+    fun parse(body: String): VehicleSnapshot? {
+        val root = try {
+            JSONObject(body)
+        } catch (_: JSONException) {
+            return null
+        }
+        if (!root.has("state")) return null
+        val attrs = root.optJSONObject("attributes") ?: JSONObject()
+
+        val health = when (root.opt("state")) {
+            "ok" -> VehicleHealth.OK
+            "stale" -> VehicleHealth.STALE
+            // Includes Home Assistant's own "unknown" and "unavailable".
+            else -> VehicleHealth.UNKNOWN
+        }
+
+        val rearKind = when (attrs.text("rear_kind")) {
+            "liftgate" -> RearKind.LIFTGATE
+            "tailgate" -> RearKind.TAILGATE
+            else -> RearKind.NONE
+        }
+        val supported = rearConsistent(attrs.actions("supported_actions"), rearKind)
+        // An action can only be allowed now if it is supported at all.
+        val allowed = attrs.actions("allowed_actions") intersect supported
+
+        val rangeUnit = when (attrs.text("range_unit")) {
+            "mi" -> DistanceUnit.MILES
+            "km" -> DistanceUnit.KILOMETERS
+            else -> null
+        }
+        val tempUnit = when (attrs.text("temp_unit")) {
+            "°F", "F" -> TempUnit.FAHRENHEIT
+            "°C", "C" -> TempUnit.CELSIUS
+            else -> null
+        }
+
+        return VehicleSnapshot(
+            // A missing or malformed version is not version 1: it blocks controls.
+            schemaVersion = attrs.wholeNumber("schema_version") ?: 0,
+            health = health,
+            vehicleModel = attrs.text("vehicle_model")?.take(24),
+            rearKind = rearKind,
+            supportedActions = supported,
+            allowedActions = allowed,
+            batteryPct = attrs.number("battery_pct")?.takeIf { it in 0.0..100.0 }?.roundToInt(),
+            rangeValue = attrs.number("range_value")?.takeIf { it in 0.0..2000.0 }?.roundToInt(),
+            rangeUnit = rangeUnit,
+            lockState = attrs.text("lock_state")?.let(::lockState),
+            rearState = if (rearKind == RearKind.NONE) null else attrs.text("rear_state")?.let(::closureState),
+            frunkState = attrs.text("frunk_state")?.let(::closureState),
+            chargeState = attrs.text("charge_state")?.let(::chargeState),
+            chargeLimitPct = attrs.number("charge_limit_pct")?.takeIf { it in 0.0..100.0 }?.roundToInt(),
+            chargeMinutesLeft = attrs.number("charge_minutes_left")?.takeIf { it in 0.0..10_080.0 }?.roundToInt(),
+            chargePowerKw = attrs.number("charge_power_kw")?.takeIf { it in 0.0..1000.0 },
+            cabinTemp = if (tempUnit == null) null else attrs.number("cabin_temp")?.takeIf { it in -80.0..200.0 }?.roundToInt(),
+            targetTemp = if (tempUnit == null) null else attrs.number("target_temp")?.takeIf { it in -80.0..200.0 }?.roundToInt(),
+            tempUnit = tempUnit,
+            preconditioning = attrs.opt("preconditioning") as? Boolean,
+            steeringHeat = attrs.opt("steering_heat") as? Boolean,
+            driverSeatHeat = attrs.text("driver_seat_heat")?.let(::heatLevel),
+            alarmSounding = attrs.opt("alarm_sounding") as? Boolean,
+            softwareVersion = attrs.text("software_version")?.take(24),
+        )
+    }
+
+    /**
+     * Writes a snapshot back in the same wire format, for the on-watch cache. Reading the
+     * cache goes through [parse] again, so cached data gets exactly the same checks.
+     */
+    fun encode(snapshot: VehicleSnapshot): String {
+        val attrs = JSONObject()
+        attrs.put("schema_version", snapshot.schemaVersion)
+        snapshot.vehicleModel?.let { attrs.put("vehicle_model", it) }
+        attrs.put("rear_kind", snapshot.rearKind.name.lowercase())
+        attrs.put("supported_actions", JSONArray(snapshot.supportedActions.map { it.wire }))
+        attrs.put("allowed_actions", JSONArray(snapshot.allowedActions.map { it.wire }))
+        snapshot.batteryPct?.let { attrs.put("battery_pct", it) }
+        snapshot.rangeValue?.let { attrs.put("range_value", it) }
+        snapshot.rangeUnit?.let { attrs.put("range_unit", it.label) }
+        snapshot.lockState?.let { attrs.put("lock_state", it.name.lowercase()) }
+        snapshot.rearState?.let { attrs.put("rear_state", it.name.lowercase()) }
+        snapshot.frunkState?.let { attrs.put("frunk_state", it.name.lowercase()) }
+        snapshot.chargeState?.let { attrs.put("charge_state", it.name.lowercase()) }
+        snapshot.chargeLimitPct?.let { attrs.put("charge_limit_pct", it) }
+        snapshot.chargeMinutesLeft?.let { attrs.put("charge_minutes_left", it) }
+        snapshot.cabinTemp?.let { attrs.put("cabin_temp", it) }
+        snapshot.targetTemp?.let { attrs.put("target_temp", it) }
+        snapshot.tempUnit?.let { attrs.put("temp_unit", it.label) }
+        snapshot.preconditioning?.let { attrs.put("preconditioning", it) }
+        snapshot.chargePowerKw?.let { attrs.put("charge_power_kw", it) }
+        snapshot.steeringHeat?.let { attrs.put("steering_heat", it) }
+        snapshot.driverSeatHeat?.let { attrs.put("driver_seat_heat", it.name.lowercase()) }
+        snapshot.alarmSounding?.let { attrs.put("alarm_sounding", it) }
+        snapshot.softwareVersion?.let { attrs.put("software_version", it) }
+        return JSONObject()
+            .put("state", snapshot.health.name.lowercase())
+            .put("attributes", attrs)
+            .toString()
+    }
+
+    /**
+     * Rear actions must match the mapped mechanism. A liftgate never gets a tailgate action
+     * or the reverse, and a package that claims both kinds is treated as having neither.
+     */
+    private fun rearConsistent(actions: Set<VehicleAction>, rearKind: RearKind): Set<VehicleAction> {
+        val claimsLiftgate = actions.any { it in LIFTGATE_ACTIONS }
+        val claimsTailgate = VehicleAction.TAILGATE_DROP in actions
+        if (claimsLiftgate && claimsTailgate) return actions - REAR_ACTIONS
+        return when (rearKind) {
+            RearKind.LIFTGATE -> actions - VehicleAction.TAILGATE_DROP
+            RearKind.TAILGATE -> actions - LIFTGATE_ACTIONS
+            RearKind.NONE -> actions - REAR_ACTIONS
+        }
+    }
+
+    private fun lockState(value: String): LockState = when (value) {
+        "locked" -> LockState.LOCKED
+        "unlocked" -> LockState.UNLOCKED
+        "locking" -> LockState.LOCKING
+        "unlocking" -> LockState.UNLOCKING
+        "jammed" -> LockState.JAMMED
+        else -> LockState.UNKNOWN
+    }
+
+    private fun closureState(value: String): ClosureState = when (value) {
+        "open" -> ClosureState.OPEN
+        "closed" -> ClosureState.CLOSED
+        "opening" -> ClosureState.OPENING
+        "closing" -> ClosureState.CLOSING
+        "unavailable" -> ClosureState.UNAVAILABLE
+        else -> ClosureState.UNKNOWN
+    }
+
+    private fun chargeState(value: String): ChargeState = when (value) {
+        "unplugged" -> ChargeState.UNPLUGGED
+        "plugged_idle" -> ChargeState.PLUGGED_IDLE
+        "charging" -> ChargeState.CHARGING
+        "complete" -> ChargeState.COMPLETE
+        "fault" -> ChargeState.FAULT
+        else -> ChargeState.UNKNOWN
+    }
+
+    /** An unrecognized level is "not reported", so it can never be mistaken for off. */
+    private fun heatLevel(value: String): HeatLevel? = when (value) {
+        "off" -> HeatLevel.OFF
+        "low" -> HeatLevel.LOW
+        "medium" -> HeatLevel.MEDIUM
+        "high" -> HeatLevel.HIGH
+        else -> null
+    }
+
+    /** A string attribute, or null for anything else (including JSON null and empty text). */
+    private fun JSONObject.text(key: String): String? = (opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * A finite number, or null. Home Assistant sometimes renders a template number as text,
+     * so "76" counts; "unknown", "" and anything else do not.
+     */
+    private fun JSONObject.number(key: String): Double? = when (val value = opt(key)) {
+        is Number -> value.toDouble()
+        is String -> value.trim().toDoubleOrNull()
+        else -> null
+    }?.takeIf { it.isFinite() }
+
+    private fun JSONObject.wholeNumber(key: String): Int? =
+        number(key)?.takeIf { it == Math.floor(it) && it in 0.0..1_000_000.0 }?.toInt()
+
+    /** Known action names from a JSON list. Anything else, including "frunk_close", is dropped. */
+    private fun JSONObject.actions(key: String): Set<VehicleAction> {
+        val array = optJSONArray(key) ?: return emptySet()
+        return buildSet {
+            for (i in 0 until array.length()) {
+                (array.opt(i) as? String)?.let(VehicleAction::fromWire)?.let(::add)
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rivian</string>
+    <string name="tile_label">Rivian</string>
+    <string name="tile_description">Range, charging, lock and climate at a glance</string>
+</resources>

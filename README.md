@@ -1,0 +1,153 @@
+# Rivian for Pixel Watch
+
+A Wear OS tile that shows your Rivian's charge, range, lock and charging status at a glance,
+with climate and lock controls one tap away. It reads everything from your own
+[Home Assistant](https://www.home-assistant.io/); nothing goes to anyone else's server.
+
+<p align="center">
+  <img src="docs/images/tile-charging.png" width="300" alt="The tile on a round watch: 62%, 178 miles, locked, charging at 11.5 kW, with climate and lock buttons">
+</p>
+
+> **Unofficial.** This project is not affiliated with or endorsed by Rivian, Google or Home
+> Assistant. It can unlock and open a vehicle. Controls are off until you turn them on, and
+> you use it at your own risk.
+
+## What it does
+
+<p align="center">
+  <img src="docs/images/tile-climate-on.png" width="190" alt="Tile with climate running">
+  <img src="docs/images/tile-unlocked.png" width="190" alt="Tile showing an unlocked vehicle">
+  <img src="docs/images/details.png" width="190" alt="Details screen with climate, lock and wheel heat controls">
+  <img src="docs/images/confirm-unlock.png" width="190" alt="Unlock confirmation">
+</p>
+
+**The tile** is one full screen: a ring for the battery's state of charge, the percentage and
+range, whether the vehicle is locked, and the charging speed while charging. Two buttons
+start or stop climate and lock or unlock. The time of the last reading is at the bottom; tap
+it to read again.
+
+**Details**, opened by tapping the readings, adds cabin temperature, charge limit, what is
+open, the vehicle's software version, and the rest of the controls.
+
+| Control | Where | Asks first |
+| --- | --- | --- |
+| Climate start and stop | Tile and Details | No |
+| Lock | Tile and Details | No |
+| Unlock | Tile and Details | Yes |
+| Liftgate open and close (R1S, R2) | Details | Yes |
+| Tailgate drop (R1T) | Details | Yes |
+| Frunk open | Details | Yes |
+| Steering wheel heat on and off | Details | No |
+| Driver seat heat on and off | Details | No |
+| Alarm: sound and stop | Details | To sound it, yes |
+
+A control appears only if your vehicle has it and you have allowed it in Home Assistant.
+Without any controls enabled, the app is a read-only display, and it stays useful that way.
+
+## What you need
+
+- A Rivian. It has been used with an R2. R1T and R1S are written for but untested; see
+  [compatibility](docs/compatibility.md).
+- Home Assistant with the
+  [Rivian (Unofficial)](https://github.com/bretterer/home-assistant-rivian) integration
+  already working.
+- Home Assistant publicly accessible at an `https://` address with a valid certificate. The
+  app refuses plain `http`.
+- A Wear OS 4 or later watch. It has been used on a Pixel Watch.
+- The phone paired with the watch, for the first sign-in only.
+- A computer with [`adb`](https://developer.android.com/tools/releases/platform-tools) to
+  install the app. It is not in the Play Store.
+
+## How it works
+
+You add one file to Home Assistant. It creates a read-only sensor that summarizes one
+vehicle, and one script that accepts a short list of named actions. The watch signs in
+to your Home Assistant through the browser on your phone, then reads that sensor over its own
+Wi-Fi or LTE, about every 15 minutes in the background and whenever you ask.
+
+The app never contacts Rivian. It has no account of its own, no analytics and no server.
+Which of your Rivian entities it reads is decided in your Home Assistant package, not in the
+app.
+
+## Safety in brief
+
+- **Read-only until you say otherwise.** Controls need two switches, both off to begin with:
+  **Vehicle controls** in the watch's Settings, and a list of allowed actions in Home
+  Assistant that starts empty. You choose which actions go on it.
+- **One request, never a retry.** A press sends one request. If the result is unclear, the
+  watch reads the vehicle's state and tells you what it saw. It never sends again by itself.
+- **The risky ones ask first.** Unlocking, opening anything and sounding the alarm need a
+  confirmation on the watch.
+- **Nothing is offered on old data** or on a watch that is locked or has no screen lock.
+- **Home Assistant has the last word.** The script refuses anything not allowed, anything
+  while the vehicle is not parked, and a liftgate move the vehicle itself says is not clear.
+
+[docs/safety.md](docs/safety.md) has the full list, what the app stores, and how each rule
+is checked.
+
+## Get started
+
+1. **Set up Home Assistant.** Follow
+   [docs/home-assistant-setup.md](docs/home-assistant-setup.md). You add one file, with one
+   find-and-replace in it, and check the result.
+2. **Download the app.** Get the `.apk` file from the
+   [latest release](../../releases/latest).
+3. **Install it and sign in.** [docs/watch-setup.md](docs/watch-setup.md) covers connecting
+   the watch to `adb`, installing, adding the tile and signing in. Sign in as a separate,
+   non-admin Home Assistant user.
+4. **Optionally, turn on controls.** List the actions you want in that file and switch on
+   Vehicle controls on the watch:
+   [step 5 of the Home Assistant guide](docs/home-assistant-setup.md#step-5-optional-turn-on-controls).
+
+## Using it
+
+- The ring is the battery's real state of charge, clockwise from the top. 80% is four fifths
+  of the circle whatever the charge limit is.
+- A button shows the state Home Assistant last reported. It changes when a later reading
+  shows the new state, not when you tap.
+- After a tap the tile shows the action in progress ("Locking…"), then the result. A
+  sleeping vehicle takes longer, because it has to wake first.
+- "Not confirmed • Check status" means the request went out and the result was not seen in
+  time. Nothing is sent again; tap the time at the bottom to read once more.
+- A warning in amber means the reading cannot be trusted right now: Home Assistant could not
+  be reached, the vehicle has not reported lately, or the sign-in has ended. The last values
+  stay on screen and the controls are unavailable until a good reading arrives.
+
+<p align="center">
+  <img src="docs/images/tile-offline.png" width="190" alt="Tile with an amber warning: HA offline">
+</p>
+
+The setup guide explains every message the watch can show, both
+[after sign-in](docs/home-assistant-setup.md#what-the-watch-says-after-sign-in)
+and [after a tap](docs/home-assistant-setup.md#what-the-watch-says-after-a-tap).
+
+## Removing access and rolling back
+
+**Settings → Disconnect** on the watch revokes its sign-in in Home Assistant and erases what
+the watch stored. If the watch is lost, delete its sign-in from your Home Assistant profile
+and empty the list of allowed actions.
+[docs/watch-setup.md](docs/watch-setup.md#5-removing-the-watchs-access) has both, and a table
+for stepping back from any stage, from turning off one action to removing everything.
+
+## Status and limits
+
+- Reading, and every control an R2 has, have been used on one R2 with one Pixel Watch and
+  one Home Assistant. Nothing has run on an R1T or R1S, on another watch, or on a charging
+  vehicle.
+  [docs/compatibility.md](docs/compatibility.md) keeps the record.
+- It depends on a community integration that can change or stop working.
+- It is English only, and the icons are simple.
+- There is no phone app, and the first sign-in needs the paired phone.
+
+Found a problem? [Open an issue](../../issues). Please never include a token, your Home
+Assistant address, a VIN, or your entity IDs. None of them is needed to describe a problem.
+
+## Building from source
+
+[docs/development.md](docs/development.md) covers building, the tests, and a demo build that
+runs in an emulator with made-up data and needs no vehicle or Home Assistant.
+
+## License
+
+[MIT](LICENSE). "Rivian" and "Pixel Watch" are trademarks of their owners and are used here
+only to say what the app works with.

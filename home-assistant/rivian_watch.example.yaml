@@ -1,0 +1,500 @@
+# Rivian for Pixel Watch: Home Assistant package
+#
+# What this adds to Home Assistant:
+#   sensor.rivian_watch_snapshot   one small read-only summary of ONE vehicle
+#   script.rivian_watch_command    runs one of fourteen fixed actions, and only those you allow
+#
+# The watch reads only the snapshot sensor. It never reads your Rivian entities directly,
+# so their names stay inside this file and inside your Home Assistant.
+#
+# How to use it (docs/home-assistant-setup.md walks through every step):
+#   1. Save a copy of this file as rivian_watch.yaml.
+#   2. Replace every CHANGE_ME with the entity-ID prefix of the ONE vehicle you chose.
+#      CHANGE_ME appears only inside entity IDs, so replace-all is safe.
+#   3. Put it in the packages folder of your Home Assistant configuration.
+# That is all for reading. Controls stay off until you list them in allowed_actions.
+#
+# Until step 2 is done, every CHANGE_ME entity does not exist, so every reading is "not
+# reported", the state is "unknown" and no action is listed. It fails closed.
+#
+# Never put a VIN, location, account detail or any other entity in here.
+
+# ---- PART 1: the read-only snapshot ---------------------------------------------------
+
+template:
+  - sensor:
+      # The entity ID comes from this name. It must end up as sensor.rivian_watch_snapshot.
+      - name: "Rivian watch snapshot"
+        unique_id: rivian_watch_snapshot_v1
+        icon: mdi:watch-variant
+
+        # ok      the Rivian integration reports no update problem
+        # stale   it reports that updates have stopped (it waits ten minutes before saying so)
+        # unknown the health sensor is missing or unavailable
+        # "ok" does not mean every value just changed.
+        state: >-
+          {%- set problem = states('binary_sensor.CHANGE_ME_vehicle_updates') -%}
+          {{ {'off': 'ok', 'on': 'stale'}.get(problem, 'unknown') }}
+
+        attributes:
+          # The app only understands version 1. Do not change this.
+          schema_version: 1
+
+          # The model the Rivian integration recorded for this vehicle's device: "R2", "R1S"
+          # or "R1T". Never the car's name. Anything else is "not reported".
+          vehicle_model: >-
+            {%- set m = (device_attr('sensor.CHANGE_ME_battery_state_of_charge', 'model') or '') | string | upper -%}
+            {%- if 'R1T' in m -%}R1T{%- elif 'R1S' in m -%}R1S{%- elif 'R2' in m -%}R2{%- else -%}{{ none }}{%- endif -%}
+
+          # Follows from the model: "tailgate" (R1T), "liftgate" (R1S, R2), otherwise "none".
+          rear_kind: >-
+            {%- set m = (device_attr('sensor.CHANGE_ME_battery_state_of_charge', 'model') or '') | string | upper -%}
+            {%- if 'R1T' in m -%}tailgate{%- elif 'R1S' in m or 'R2' in m -%}liftgate{%- else -%}none{%- endif -%}
+
+          # What this vehicle can do, worked out from its model and from which of its control
+          # entities exist in Home Assistant. You do not edit this, and it enables nothing:
+          # see allowed_actions below. A liftgate vehicle never lists tailgate_drop and a
+          # tailgate vehicle never lists the two liftgate actions.
+          supported_actions: >-
+            {%- set m = (device_attr('sensor.CHANGE_ME_battery_state_of_charge', 'model') or '') | string | upper -%}
+            {%- set rear = 'tailgate' if 'R1T' in m else ('liftgate' if ('R1S' in m or 'R2' in m) else 'none') -%}
+            {%- set found = namespace(actions=[]) -%}
+            {%- for entity, needs, actions in [
+              ['climate.CHANGE_ME_cabin_climate', none, ['climate_start', 'climate_stop']],
+              ['lock.CHANGE_ME_closures', none, ['lock', 'unlock']],
+              ['cover.CHANGE_ME_liftgate', 'liftgate', ['liftgate_open', 'liftgate_close']],
+              ['button.CHANGE_ME_drop_tailgate', 'tailgate', ['tailgate_drop']],
+              ['cover.CHANGE_ME_front_trunk', none, ['frunk_open']],
+              ['switch.CHANGE_ME_steering_wheel_heat', none, ['steering_heat_on', 'steering_heat_off']],
+              ['select.CHANGE_ME_seat_front_left_heat', none, ['driver_seat_heat_on', 'driver_seat_heat_off']],
+              ['switch.CHANGE_ME_alarm', none, ['alarm_on', 'alarm_off']]
+            ] if states[entity] is not none and needs in [none, rear] -%}
+              {%- set found.actions = found.actions + actions -%}
+            {%- endfor -%}
+            {{ found.actions }}
+
+          # What the watch may ask for. Empty, as it starts, means read-only: the script at the
+          # end of this file refuses every command. To allow controls, list their names, for
+          # example:
+          #   allowed_actions: "{{ ['lock', 'climate_start', 'climate_stop'] }}"
+          # The names: climate_start climate_stop lock unlock liftgate_open liftgate_close
+          #   tailgate_drop frunk_open steering_heat_on steering_heat_off
+          #   driver_seat_heat_on driver_seat_heat_off alarm_on alarm_off
+          # There is no frunk close and no tailgate close. After a change, reload
+          # Developer Tools > YAML > Template entities.
+          allowed_actions: "{{ [] }}"
+
+          battery_pct: >-
+            {%- set v = states('sensor.CHANGE_ME_battery_state_of_charge') -%}
+            {{ (v | float) if is_number(v) else none }}
+
+          # The value and unit come from the same entity, so they can never disagree.
+          range_value: >-
+            {%- set v = states('sensor.CHANGE_ME_estimated_vehicle_range') -%}
+            {{ (v | float) if is_number(v) else none }}
+          range_unit: >-
+            {%- set u = state_attr('sensor.CHANGE_ME_estimated_vehicle_range', 'unit_of_measurement') -%}
+            {{ u if u in ['mi', 'km'] else none }}
+
+          # The lock entity is preferred. The binary sensor is "on" when UNLOCKED; it is used
+          # as a cross-check, and on its own when the lock entity does not exist.
+          # If the two disagree the answer is "unknown".
+          lock_state: >-
+            {%- set l = states('lock.CHANGE_ME_closures') -%}
+            {%- set b = {'off': 'locked', 'on': 'unlocked'}.get(states('binary_sensor.CHANGE_ME_locked_state')) -%}
+            {%- if l in ['locking', 'unlocking', 'jammed'] -%}{{ l }}
+            {%- elif l in ['locked', 'unlocked'] -%}{{ l if b in [none, l] else 'unknown' }}
+            {%- else -%}{{ b if b else 'unknown' }}
+            {%- endif -%}
+
+          # Rear opening, chosen by the model like rear_kind above.
+          # Tailgate (R1T): state comes from the sensor only; the Drop tailgate button has none.
+          # Liftgate (R1S, R2): the cover is preferred and the sensor ("on" when open) is a
+          # cross-check. If the two disagree the answer is "unknown". The liftgate window is
+          # not mapped.
+          rear_state: >-
+            {%- set m = (device_attr('sensor.CHANGE_ME_battery_state_of_charge', 'model') or '') | string | upper -%}
+            {%- if 'R1T' in m -%}
+              {{ {'off': 'closed', 'on': 'open', 'unavailable': 'unavailable'}.get(states('binary_sensor.CHANGE_ME_tailgate'), 'unknown') }}
+            {%- elif 'R1S' in m or 'R2' in m -%}
+              {%- set c = states('cover.CHANGE_ME_liftgate') -%}
+              {%- set b = {'off': 'closed', 'on': 'open'}.get(states('binary_sensor.CHANGE_ME_liftgate')) -%}
+              {%- if c in ['opening', 'closing'] -%}{{ c }}
+              {%- elif c in ['open', 'closed'] -%}{{ c if b in [none, c] else 'unknown' }}
+              {%- elif c == 'unavailable' and b is none -%}unavailable
+              {%- else -%}{{ b if b else 'unknown' }}
+              {%- endif -%}
+            {%- else -%}{{ none }}
+            {%- endif -%}
+
+          # Front trunk. The binary sensor is "on" when open.
+          frunk_state: >-
+            {%- set c = states('cover.CHANGE_ME_front_trunk') -%}
+            {%- set b = {'off': 'closed', 'on': 'open'}.get(states('binary_sensor.CHANGE_ME_front_trunk')) -%}
+            {%- if c in ['opening', 'closing'] -%}{{ c }}
+            {%- elif c in ['open', 'closed'] -%}{{ c if b in [none, c] else 'unknown' }}
+            {%- elif c == 'unavailable' and b is none -%}unavailable
+            {%- else -%}{{ b if b else 'unknown' }}
+            {%- endif -%}
+
+          # unplugged, plugged_idle, charging, complete, fault or unknown.
+          # Uses the vehicle's own entities, never a wallbox.
+          charge_state: >-
+            {%- set plug = states('binary_sensor.CHANGE_ME_charger_connection') -%}
+            {%- set s = states('sensor.CHANGE_ME_charger_state') -%}
+            {%- if plug == 'off' -%}unplugged
+            {%- elif plug != 'on' -%}unknown
+            {%- elif s in ['charging_active', 'charging_connecting', 'smart_charging_active'] -%}charging
+            {%- elif s == 'charging_complete' -%}complete
+            {%- elif 'error' in s -%}fault
+            {%- elif s in ['unknown', 'unavailable'] -%}unknown
+            {%- else -%}plugged_idle
+            {%- endif -%}
+
+          charge_limit_pct: >-
+            {%- set v = states('sensor.CHANGE_ME_battery_state_of_charge_limit') -%}
+            {{ (v | float) if is_number(v) else none }}
+
+          # Minutes, and only while actually charging.
+          charge_minutes_left: >-
+            {%- set id = 'sensor.CHANGE_ME_charging_time_remaining' -%}
+            {%- set v = states(id) -%}
+            {%- set u = state_attr(id, 'unit_of_measurement') -%}
+            {%- set charging = is_state('binary_sensor.CHANGE_ME_charging_status', 'on') -%}
+            {%- if not charging or not is_number(v) or (v | float) <= 0 -%}{{ none }}
+            {%- elif u == 'min' -%}{{ v | float | round(0) }}
+            {%- elif u == 'h' -%}{{ ((v | float) * 60) | round(0) }}
+            {%- else -%}{{ none }}
+            {%- endif -%}
+
+          # kW going into the battery, and only while actually charging.
+          charge_power_kw: >-
+            {%- set id = 'sensor.CHANGE_ME_charging_speed' -%}
+            {%- set v = states(id) -%}
+            {%- set u = state_attr(id, 'unit_of_measurement') -%}
+            {%- set charging = is_state('binary_sensor.CHANGE_ME_charging_status', 'on') -%}
+            {%- if not charging or not is_number(v) or (v | float) < 0 -%}{{ none }}
+            {%- elif u == 'kW' -%}{{ v | float | round(1) }}
+            {%- elif u == 'W' -%}{{ ((v | float) / 1000) | round(1) }}
+            {%- else -%}{{ none }}
+            {%- endif -%}
+
+          cabin_temp: >-
+            {%- set v = states('sensor.CHANGE_ME_cabin_temperature') -%}
+            {{ (v | float) if is_number(v) else none }}
+          temp_unit: >-
+            {%- set u = state_attr('sensor.CHANGE_ME_cabin_temperature', 'unit_of_measurement') -%}
+            {{ u if u in ['°F', '°C'] else none }}
+
+          # The climate entity reports its target in your Home Assistant unit system, and
+          # "LO"/"HI" as out-of-range numbers. Anything outside a real setpoint is dropped.
+          target_temp: >-
+            {%- set t = state_attr('climate.CHANGE_ME_cabin_climate', 'temperature') -%}
+            {%- set u = state_attr('sensor.CHANGE_ME_cabin_temperature', 'unit_of_measurement') -%}
+            {%- if not is_number(t) -%}{{ none }}
+            {%- elif u == '°F' and 57 <= (t | float) <= 90 -%}{{ t | float }}
+            {%- elif u == '°C' and 14 <= (t | float) <= 32 -%}{{ t | float }}
+            {%- else -%}{{ none }}
+            {%- endif -%}
+
+          # true, false, or not reported. Never guessed.
+          preconditioning: >-
+            {{ {'on': true, 'off': false}.get(states('binary_sensor.CHANGE_ME_cabin_climate_preconditioning')) }}
+
+          # Steering wheel heat: true, false, or not reported. The switch is preferred and the
+          # read-only sensor is a cross-check. If the two disagree the answer is "not reported".
+          steering_heat: >-
+            {%- set s = {'on': true, 'off': false}.get(states('switch.CHANGE_ME_steering_wheel_heat')) -%}
+            {%- set b = {'on': true, 'off': false}.get(states('binary_sensor.CHANGE_ME_heated_steering_wheel')) -%}
+            {%- if s is none -%}{{ b }}
+            {%- elif b is none or b == s -%}{{ s }}
+            {%- else -%}{{ none }}
+            {%- endif -%}
+
+          # Driver's (front left) seat heat: off, low, medium, high, or not reported.
+          driver_seat_heat: >-
+            {{ {'off': 'off', 'level_1': 'low', 'level_2': 'medium', 'level_3': 'high'}.get(states('select.CHANGE_ME_seat_front_left_heat')) }}
+
+          # Whether the vehicle's alarm is sounding: true, false, or not reported.
+          alarm_sounding: >-
+            {{ {'on': true, 'off': false}.get(states('binary_sensor.CHANGE_ME_gear_guard_alarm')) }}
+
+          # The installed vehicle software version, from the Rivian integration's Software update
+          # entity. It follows the car; the device record is only written when Home Assistant starts.
+          software_version: >-
+            {%- set v = state_attr("update.CHANGE_ME_software", "installed_version") -%}
+            {{ (v | string)[:24] if v else none }}
+
+          # Empty is normal. It is the time updates stopped, not a sample time.
+          no_updates_since: >-
+            {%- set v = states('sensor.CHANGE_ME_no_updates_since') -%}
+            {{ none if v in ['unknown', 'unavailable'] else v }}
+
+# ---- PART 2: the command script -------------------------------------------------------
+#
+# What it does: accepts one of fourteen fixed command names, decides in ONE place (the "verdict"
+# below) whether to act, runs at most ONE fixed action, and tells the caller what it decided.
+#
+# It is off by default. Every command is refused with "not_enabled" until its name is in the
+# snapshot's allowed_actions list above, which starts empty.
+#
+# Before every action it rechecks, at that moment:
+#   - the name is one of the fourteen, is allowed, and is in supported_actions for this vehicle
+#   - a rear action matches this vehicle's rear_kind (liftgate or tailgate)
+#   - the snapshot is healthy ("ok"), so the data is recent
+#   - the vehicle is in park
+#   - the target entity exists and is available
+#   - climate is not in a mode this script must not disturb (pet comfort, climate hold, defrost)
+#   - for a liftgate or tailgate, the vehicle itself says the movement is allowed right now
+#     (its "next action" sensor reads exactly open_allowed or close_allowed; an obstacle, a
+#     trailer, a fault, no power operation, or a gate already moving all refuse)
+#   - the vehicle is not already in the requested state (then it does nothing)
+#
+# It can never: close the frunk, close a tailgate, toggle anything, take a target, a service, a
+# template, a temperature or a heat level from the caller, or act on a binary sensor.
+#
+# Every branch stays in the file whatever your vehicle is. One that does not apply is refused
+# by the checks above and never runs.
+#
+# Driver seat heat turns on at one fixed level, written in its branch below (level_3, high).
+# Change that one word to level_1 or level_2 if you prefer; the watch only ever asks for "on".
+
+script:
+  rivian_watch_command:
+    alias: "Rivian watch command"
+    description: "Runs one of fourteen fixed vehicle actions, only if it is listed in allowed_actions and every check passes."
+    icon: mdi:watch-variant
+    mode: single
+    fields:
+      command:
+        name: Command
+        description: One of the fixed command names. Anything else is rejected.
+        required: true
+        selector:
+          select:
+            options:
+              - climate_start
+              - climate_stop
+              - lock
+              - unlock
+              - liftgate_open
+              - liftgate_close
+              - tailgate_drop
+              - frunk_open
+              - steering_heat_on
+              - steering_heat_off
+              - driver_seat_heat_on
+              - driver_seat_heat_off
+              - alarm_on
+              - alarm_off
+    sequence:
+      - variables:
+          requested: "{{ command | default('') | string }}"
+      # The whole decision. The result is "send", "no_change", or "rejected:<reason>".
+      # Nothing below this step decides anything.
+      - variables:
+          verdict: >-
+            {%- set snap = 'sensor.rivian_watch_snapshot' -%}
+            {%- set known = ['climate_start', 'climate_stop', 'lock', 'unlock', 'liftgate_open', 'liftgate_close', 'tailgate_drop', 'frunk_open',
+                             'steering_heat_on', 'steering_heat_off', 'driver_seat_heat_on', 'driver_seat_heat_off', 'alarm_on', 'alarm_off'] -%}
+            {%- set climate = 'climate.CHANGE_ME_cabin_climate' -%}
+            {%- set targets = {
+              'climate_start': climate,
+              'climate_stop': climate,
+              'lock': 'lock.CHANGE_ME_closures',
+              'unlock': 'lock.CHANGE_ME_closures',
+              'liftgate_open': 'cover.CHANGE_ME_liftgate',
+              'liftgate_close': 'cover.CHANGE_ME_liftgate',
+              'tailgate_drop': 'button.CHANGE_ME_drop_tailgate',
+              'frunk_open': 'cover.CHANGE_ME_front_trunk',
+              'steering_heat_on': 'switch.CHANGE_ME_steering_wheel_heat',
+              'steering_heat_off': 'switch.CHANGE_ME_steering_wheel_heat',
+              'driver_seat_heat_on': 'select.CHANGE_ME_seat_front_left_heat',
+              'driver_seat_heat_off': 'select.CHANGE_ME_seat_front_left_heat',
+              'alarm_on': 'switch.CHANGE_ME_alarm',
+              'alarm_off': 'switch.CHANGE_ME_alarm'
+            } -%}
+            {%- set allowed = state_attr(snap, 'allowed_actions') -%}
+            {%- set allowed = allowed if (allowed is iterable and allowed is not string and allowed is not mapping) else [] -%}
+            {%- set supported = state_attr(snap, 'supported_actions') -%}
+            {%- set supported = supported if (supported is iterable and supported is not string and supported is not mapping) else [] -%}
+            {%- set rear_kind = state_attr(snap, 'rear_kind') -%}
+            {%- set lock = state_attr(snap, 'lock_state') -%}
+            {%- set rear = state_attr(snap, 'rear_state') -%}
+            {%- set frunk = state_attr(snap, 'frunk_state') -%}
+            {%- set pre = state_attr(snap, 'preconditioning') -%}
+            {%- set wheel = state_attr(snap, 'steering_heat') -%}
+            {%- set seat = state_attr(snap, 'driver_seat_heat') -%}
+            {%- set alarm = state_attr(snap, 'alarm_sounding') -%}
+            {%- if requested not in known -%}
+              rejected:unknown_command
+            {%- elif requested not in allowed -%}
+              rejected:not_enabled
+            {%- elif requested not in supported -%}
+              rejected:not_supported
+            {%- elif requested in ['liftgate_open', 'liftgate_close'] and rear_kind != 'liftgate' -%}
+              rejected:not_supported
+            {%- elif requested == 'tailgate_drop' and rear_kind != 'tailgate' -%}
+              rejected:not_supported
+            {%- elif states(snap) != 'ok' -%}
+              rejected:vehicle_stale
+            {%- elif not is_state('sensor.CHANGE_ME_gear_selector', 'park') -%}
+              rejected:not_parked
+            {%- elif states[targets[requested]] is none or states(targets[requested]) == 'unavailable' -%}
+              rejected:unavailable
+            {%- elif requested != 'tailgate_drop' and states(targets[requested]) == 'unknown' -%}
+              rejected:unavailable
+            {%- elif requested in ['climate_start', 'climate_stop'] and (state_attr(climate, 'preset_mode') in ['pet_comfort', 'climate_hold'] or is_state(climate, 'heat')) -%}
+              rejected:protected_mode
+            {%- elif requested == 'climate_start' -%}
+              {{ 'send' if pre is sameas false else ('no_change' if pre is sameas true else 'rejected:wrong_state') }}
+            {%- elif requested == 'climate_stop' -%}
+              {{ 'send' if pre is sameas true else ('no_change' if pre is sameas false else 'rejected:wrong_state') }}
+            {%- elif requested == 'lock' -%}
+              {{ {'unlocked': 'send', 'locked': 'no_change'}.get(lock, 'rejected:wrong_state') }}
+            {%- elif requested == 'unlock' -%}
+              {{ {'locked': 'send', 'unlocked': 'no_change'}.get(lock, 'rejected:wrong_state') }}
+            {%- elif requested == 'liftgate_open' -%}
+              {%- if rear == 'open' -%}no_change
+              {%- elif rear != 'closed' -%}rejected:wrong_state
+              {%- elif is_state('sensor.CHANGE_ME_liftgate_next_action', 'open_allowed') -%}send
+              {%- else -%}rejected:not_ready
+              {%- endif -%}
+            {%- elif requested == 'liftgate_close' -%}
+              {%- if rear == 'closed' -%}no_change
+              {%- elif rear != 'open' -%}rejected:wrong_state
+              {%- elif is_state('sensor.CHANGE_ME_liftgate_next_action', 'close_allowed') -%}send
+              {%- else -%}rejected:not_ready
+              {%- endif -%}
+            {%- elif requested == 'tailgate_drop' -%}
+              {%- if rear == 'open' -%}no_change
+              {%- elif rear != 'closed' -%}rejected:wrong_state
+              {%- elif is_state('sensor.CHANGE_ME_tailgate_next_action', 'open_allowed') -%}send
+              {%- else -%}rejected:not_ready
+              {%- endif -%}
+            {%- elif requested == 'frunk_open' -%}
+              {{ {'closed': 'send', 'open': 'no_change'}.get(frunk, 'rejected:wrong_state') }}
+            {%- elif requested == 'steering_heat_on' -%}
+              {{ 'send' if wheel is sameas false else ('no_change' if wheel is sameas true else 'rejected:wrong_state') }}
+            {%- elif requested == 'steering_heat_off' -%}
+              {{ 'send' if wheel is sameas true else ('no_change' if wheel is sameas false else 'rejected:wrong_state') }}
+            {%- elif requested == 'driver_seat_heat_on' -%}
+              {{ {'off': 'send', 'low': 'no_change', 'medium': 'no_change', 'high': 'no_change'}.get(seat, 'rejected:wrong_state') }}
+            {%- elif requested == 'driver_seat_heat_off' -%}
+              {{ {'low': 'send', 'medium': 'send', 'high': 'send', 'off': 'no_change'}.get(seat, 'rejected:wrong_state') }}
+            {%- elif requested == 'alarm_on' -%}
+              {{ 'send' if alarm is sameas false else ('no_change' if alarm is sameas true else 'rejected:wrong_state') }}
+            {%- elif requested == 'alarm_off' -%}
+              {{ 'send' if alarm is sameas true else ('no_change' if alarm is sameas false else 'rejected:wrong_state') }}
+            {%- else -%}
+              rejected:unknown_command
+            {%- endif -%}
+      # One fixed action per command. Each runs only when the verdict is exactly "send" and the
+      # request is exactly its own name. There is no default branch.
+      - choose:
+          # --- branch: climate_start ---
+          - conditions: "{{ verdict == 'send' and requested == 'climate_start' }}"
+            sequence:
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: climate.CHANGE_ME_cabin_climate
+                data:
+                  hvac_mode: heat_cool
+          # --- branch: climate_stop ---
+          - conditions: "{{ verdict == 'send' and requested == 'climate_stop' }}"
+            sequence:
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: climate.CHANGE_ME_cabin_climate
+                data:
+                  hvac_mode: "off"
+          # --- branch: lock ---
+          - conditions: "{{ verdict == 'send' and requested == 'lock' }}"
+            sequence:
+              - action: lock.lock
+                target:
+                  entity_id: lock.CHANGE_ME_closures
+          # --- branch: unlock ---
+          - conditions: "{{ verdict == 'send' and requested == 'unlock' }}"
+            sequence:
+              - action: lock.unlock
+                target:
+                  entity_id: lock.CHANGE_ME_closures
+          # --- branch: liftgate_open (R1S and R2 only; refused on an R1T) ---
+          - conditions: "{{ verdict == 'send' and requested == 'liftgate_open' }}"
+            sequence:
+              - action: cover.open_cover
+                target:
+                  entity_id: cover.CHANGE_ME_liftgate
+          # --- branch: liftgate_close (R1S and R2 only; refused on an R1T) ---
+          - conditions: "{{ verdict == 'send' and requested == 'liftgate_close' }}"
+            sequence:
+              - action: cover.close_cover
+                target:
+                  entity_id: cover.CHANGE_ME_liftgate
+          # --- branch: tailgate_drop (R1T only; refused on an R1S or R2) ---
+          - conditions: "{{ verdict == 'send' and requested == 'tailgate_drop' }}"
+            sequence:
+              - action: button.press
+                target:
+                  entity_id: button.CHANGE_ME_drop_tailgate
+          # --- branch: frunk_open (open only; there is no frunk close) ---
+          - conditions: "{{ verdict == 'send' and requested == 'frunk_open' }}"
+            sequence:
+              - action: cover.open_cover
+                target:
+                  entity_id: cover.CHANGE_ME_front_trunk
+          # --- branch: steering_heat_on ---
+          - conditions: "{{ verdict == 'send' and requested == 'steering_heat_on' }}"
+            sequence:
+              - action: switch.turn_on
+                target:
+                  entity_id: switch.CHANGE_ME_steering_wheel_heat
+          # --- branch: steering_heat_off ---
+          - conditions: "{{ verdict == 'send' and requested == 'steering_heat_off' }}"
+            sequence:
+              - action: switch.turn_off
+                target:
+                  entity_id: switch.CHANGE_ME_steering_wheel_heat
+          # --- branch: driver_seat_heat_on (front left seat; the level is fixed here) ---
+          - conditions: "{{ verdict == 'send' and requested == 'driver_seat_heat_on' }}"
+            sequence:
+              - action: select.select_option
+                target:
+                  entity_id: select.CHANGE_ME_seat_front_left_heat
+                data:
+                  option: level_3
+          # --- branch: driver_seat_heat_off ---
+          - conditions: "{{ verdict == 'send' and requested == 'driver_seat_heat_off' }}"
+            sequence:
+              - action: select.select_option
+                target:
+                  entity_id: select.CHANGE_ME_seat_front_left_heat
+                data:
+                  option: "off"
+          # --- branch: alarm_on (sounds the vehicle's alarm) ---
+          - conditions: "{{ verdict == 'send' and requested == 'alarm_on' }}"
+            sequence:
+              - action: switch.turn_on
+                target:
+                  entity_id: switch.CHANGE_ME_alarm
+          # --- branch: alarm_off ---
+          - conditions: "{{ verdict == 'send' and requested == 'alarm_off' }}"
+            sequence:
+              - action: switch.turn_off
+                target:
+                  entity_id: switch.CHANGE_ME_alarm
+      # --- end of branches ---
+      # Tell the caller what was decided. "sent" means the request was passed on, not that the
+      # vehicle acted: the watch confirms that by reading the snapshot afterwards.
+      - variables:
+          result: >-
+            {%- if verdict == 'send' -%}
+              {{ {'result': 'sent'} }}
+            {%- elif verdict == 'no_change' -%}
+              {{ {'result': 'no_change'} }}
+            {%- else -%}
+              {{ {'result': 'rejected', 'reason': (verdict.split(':')[1] if ':' in verdict else 'declined')} }}
+            {%- endif -%}
+      - stop: "Finished. See this run's variables for the verdict."
+        response_variable: result

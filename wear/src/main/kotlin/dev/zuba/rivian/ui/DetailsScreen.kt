@@ -1,0 +1,196 @@
+package dev.zuba.rivian.ui
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Text
+import dev.zuba.rivian.R
+import dev.zuba.rivian.domain.CommandStatus
+import dev.zuba.rivian.domain.ControlId
+import dev.zuba.rivian.domain.ControlUi
+import dev.zuba.rivian.domain.Press
+import dev.zuba.rivian.tile.drawable
+
+@Composable
+fun DetailsScreen(
+    viewModel: MainViewModel,
+    banner: String?,
+    onConfirm: (ControlId) -> Unit,
+    onSetup: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val working by viewModel.working.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val command by viewModel.commandStatus.collectAsStateWithLifecycle()
+    val listState = rememberScalingLazyListState()
+    val view = LocalView.current
+
+    // Opening details is an explicit request for current data: one foreground read.
+    LaunchedEffect(Unit) { viewModel.refresh() }
+
+    // Success haptics only when a read has actually shown the target state.
+    LaunchedEffect(command) {
+        if (command is CommandStatus.Observed) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+    }
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        ScalingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // Every row has a fixed key. Rows come and go as reads land (a message, a note, a
+            // detail the car stopped reporting); without keys the list re-anchors by position
+            // and jumps under the finger.
+            if (banner != null) {
+                item(key = "banner") { Text(banner, color = Amber, style = MaterialTheme.typography.labelSmall) }
+            }
+            item(key = "headline") {
+                Text(
+                    text = state.headline,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { contentDescription = state.contentDescription },
+                )
+            }
+            item(key = "status") { StatusRow(state.status.text, state.status.warning) }
+
+            if (state.needsSetup) {
+                item(key = "setup") {
+                    Button(onClick = onSetup, modifier = Modifier.fillMaxWidth(), label = { Text("Set up") })
+                }
+            } else {
+                if (message != null) {
+                    item(key = "message") { Text(message.orEmpty(), color = Amber, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
+                }
+                items(state.controls.size, key = { "control-" + state.controls[it].id.name }) { index ->
+                    val control = state.controls[index]
+                    ControlButton(
+                        control = control,
+                        enabled = !working,
+                        onPress = {
+                            when (val press = control.press) {
+                                is Press.OneTap -> viewModel.press(control.id, press.action, confirmed = false)
+                                is Press.Confirm -> onConfirm(control.id)
+                                Press.None -> Unit
+                            }
+                        },
+                    )
+                }
+                state.controlsNote?.let { note ->
+                    item(key = "note") { Text(note, color = Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
+                }
+                items(state.details.size, key = { "detail-" + state.details[it].label }) { index ->
+                    val row = state.details[index]
+                    Row(
+                        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(row.label, color = Secondary, style = MaterialTheme.typography.bodyMedium)
+                        Text(row.value, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                item(key = "last-read") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_refresh),
+                            contentDescription = null,
+                            tint = if (state.lastReadWarning) Amber else Dim,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = state.lastReadText,
+                            color = if (state.lastReadWarning) Amber else Dim,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.semantics {
+                                contentDescription = "Last read from Home Assistant ${state.lastReadText}"
+                            },
+                        )
+                    }
+                }
+                item(key = "refresh") {
+                    FilledTonalButton(
+                        onClick = { viewModel.clearMessage(); viewModel.refresh() },
+                        enabled = !working,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(if (working) "Refreshing…" else "Refresh") },
+                    )
+                }
+            }
+            item(key = "settings") {
+                FilledTonalButton(onClick = onSettings, modifier = Modifier.fillMaxWidth(), label = { Text("Settings") })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StatusRow(text: String, warning: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (warning) {
+            Icon(
+                painter = painterResource(R.drawable.ic_warning),
+                contentDescription = "Warning",
+                tint = Amber,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(
+            text = text,
+            color = if (warning) Amber else Secondary,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** One control: observed state as icon and words, the available action as the secondary line. */
+@Composable
+private fun ControlButton(control: ControlUi, enabled: Boolean, onPress: () -> Unit) {
+    val actionable = control.press !is Press.None && !control.busy
+    val secondary = when {
+        control.busy -> "Please wait"
+        control.verb != null -> control.verb
+        control.note != null -> control.note
+        else -> "Status only"
+    }
+    val running = control.active
+    Button(
+        onClick = onPress,
+        enabled = actionable && enabled,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = control.contentDescription },
+        colors = if (running) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+        icon = { Icon(painter = painterResource(control.icon.drawable()), contentDescription = null) },
+        secondaryLabel = { Text(secondary) },
+        label = { Text("${control.name} · ${control.stateLabel}") },
+    )
+}
