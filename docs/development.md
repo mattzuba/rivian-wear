@@ -128,6 +128,7 @@ install on every one of them. Install with `adb -s <serial>` instead.
 | Live APK, debug | `wear/build/outputs/apk/live/debug/wear-live-debug.apk` |
 | Live APK for a watch | `wear/build/outputs/apk/live/sideload/wear-live-sideload.apk` |
 | Live APK, release | `wear/build/outputs/apk/live/release/wear-live-release.apk`, or `wear-live-release-unsigned.apk` without a release key |
+| Demo APK, release | `wear/build/outputs/apk/demo/release/wear-demo-release.apk`, or `wear-demo-release-unsigned.apk` without a release key |
 | Tile previews | `wear/build/outputs/tile-previews/` |
 | Test reports | `wear/build/reports/tests/test{Demo,Live}DebugUnitTest/index.html` |
 | Lint reports | `wear/build/reports/lint-results-{demo,live}Debug.html` |
@@ -255,6 +256,16 @@ else.
 The result is `wear/build/outputs/apk/live/release/wear-live-release.apk`. Leave out
 `-PrivianCommands=true` for a build that can only read.
 
+The demo app is signed with the same key. The key belongs to the `release` build type, not
+to one flavor:
+
+```bash
+./gradlew :wear:assembleDemoRelease
+```
+
+The result is `wear/build/outputs/apk/demo/release/wear-demo-release.apk`. It is a separate
+app (`dev.zuba.rivian.demo`), so it installs beside the live one.
+
 **5. Check the signature.** `apksigner` is in the Android SDK's `build-tools` folder.
 
 ```bash
@@ -262,7 +273,7 @@ apksigner verify --print-certs wear/build/outputs/apk/live/release/wear-live-rel
 ```
 
 It prints the certificate's name and its SHA-256 fingerprint. The fingerprint is the same
-for every release made with this key. Publishing it in the release notes lets people check
+for every release made with this key, demo or live. Publishing it in the release notes lets people check
 that a download is yours.
 
 **6. Before each later release,** raise `versionCode` in `wear/build.gradle.kts`. Android
