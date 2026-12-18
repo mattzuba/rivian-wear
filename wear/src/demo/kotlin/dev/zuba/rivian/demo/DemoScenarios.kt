@@ -25,6 +25,7 @@ import dev.zuba.rivian.domain.VehicleAction.TAILGATE_DROP
 import dev.zuba.rivian.domain.VehicleAction.UNLOCK
 import dev.zuba.rivian.domain.VehicleHealth
 import dev.zuba.rivian.domain.VehicleSnapshot
+import dev.zuba.rivian.domain.WifiStatus
 import java.time.Duration
 
 /**
@@ -80,6 +81,14 @@ object DemoScenarios {
         driverSeatHeat = HeatLevel.OFF,
         alarmSounding = false,
         softwareVersion = "2026.46.0",
+        wifiStatus = WifiStatus.CONNECTED,
+        wifiSsid = "Garage",
+        wifiDbm = -58,
+        wifiMhz = 5200,
+        wifiMbps = 433,
+        cellCarrier = "Demo Mobile",
+        cellMode = "LTE",
+        cellDbm = -97,
     )
     private val r1s = r2.copy(vehicleModel = "R1S", supportedActions = R1S_ACTIONS, batteryPct = 68, rangeValue = 241, cabinTemp = 78)
     private val r1t = r2.copy(
@@ -196,6 +205,17 @@ object DemoScenarios {
         DemoScenario("charge_fault", "Trouble", "Charging fault", snapshot = r2.copy(chargeState = ChargeState.FAULT)),
         DemoScenario("schema_newer", "Trouble", "Newer HA package schema", snapshot = r2.copy(schemaVersion = 2)),
         DemoScenario(NOT_CONFIGURED_ID, "Trouble", "Not set up", configured = false),
+
+        // Connectivity
+        DemoScenario(
+            "conn_cell_only", "Connectivity", "Away from Wi-Fi",
+            // The network name, signal, band and speed are left over from the last connection and must not be shown.
+            snapshot = r2.copy(wifiStatus = WifiStatus.NOT_CONNECTED, cellDbm = -79),
+        ),
+        DemoScenario(
+            "conn_none", "Connectivity", "Connectivity not reported",
+            snapshot = r2.copy(wifiStatus = null, wifiSsid = null, wifiDbm = null, wifiMhz = null, wifiMbps = null, cellCarrier = null, cellMode = null, cellDbm = null),
+        ),
     )
 
     fun byId(id: String?): DemoScenario = all.firstOrNull { it.id == id } ?: all.first { it.id == DEFAULT_ID }

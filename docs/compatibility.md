@@ -12,7 +12,7 @@ Last updated: 2026-12-17
 | --- | --- | --- |
 | Home Assistant Core | 2026.12.2 on Home Assistant OS | The snapshot package and the command script run on it. The Rivian integration itself requires 2026.11.0 or later. |
 | Rivian (Unofficial) integration | 2.1.0 | Every entity the R2 package and script use exists under its default name and was exercised. |
-| Watch | A Pixel Watch | Tile, Details, background refresh and all thirteen R2 actions used. |
+| Watch | A Pixel Watch | Tile, Details, Connectivity, background refresh and all thirteen R2 actions used. |
 | Wear OS emulator | 7.1 (API 37.2) | Demo app, and the on-device test of token storage. |
 | Sign-in through the paired phone | One phone and one Home Assistant | Works. The sign-in survives an update installed over the old app. |
 
@@ -77,6 +77,11 @@ These rest on automated tests only, or on nothing:
   after 30 minutes without a reading, a double tap, and a restart in the middle of a command.
 - On the watch: the always-on display, the bezel, battery use, and TalkBack. Spoken labels
   are set, but nobody has listened to them.
+- For the Connectivity screen: whether the cellular figure is the kind the
+  Excellent-to-Poor zones assume, and what the screen shows while the vehicle is away from
+  Wi-Fi or asleep. The screen itself has been used on a Pixel Watch with an R2 on Home
+  Assistant 2026.12.2, where the eight Wi-Fi and cellular sensors exist under the default
+  names the package expects.
 - Disconnect and a revoked sign-in against a real Home Assistant.
 - Removing the package from Home Assistant by the setup guide's undo steps.
 - A second Home Assistant.

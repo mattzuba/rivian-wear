@@ -10,6 +10,7 @@ import dev.zuba.rivian.domain.RearKind
 import dev.zuba.rivian.domain.TempUnit
 import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleHealth
+import dev.zuba.rivian.domain.WifiStatus
 import org.junit.Test
 
 class SnapshotParserTest {
@@ -67,7 +68,8 @@ class SnapshotParserTest {
         val rendered = SnapshotParser.parse(Fixtures.RENDERED_R2_PACKAGE)!!
         val planned = SnapshotParser.parse(Fixtures.R2_EXAMPLE)!!
         // The package allows nothing by default. Since the plan was written it also reports
-        // charging power, heat, alarm and software version, and can list six more actions.
+        // charging power, heat, alarm, software version and connectivity, and can list six
+        // more actions.
         val added = setOf(
             VehicleAction.STEERING_HEAT_ON, VehicleAction.STEERING_HEAT_OFF, VehicleAction.DRIVER_SEAT_HEAT_ON,
             VehicleAction.DRIVER_SEAT_HEAT_OFF, VehicleAction.ALARM_ON, VehicleAction.ALARM_OFF,
@@ -81,6 +83,14 @@ class SnapshotParserTest {
                 driverSeatHeat = HeatLevel.OFF,
                 alarmSounding = false,
                 softwareVersion = "2026.46.0",
+                wifiStatus = WifiStatus.CONNECTED,
+                wifiSsid = "Garage",
+                wifiDbm = -58,
+                wifiMhz = 5200,
+                wifiMbps = 433,
+                cellCarrier = "Demo Mobile",
+                cellMode = "LTE",
+                cellDbm = -97,
             ),
         )
     }
@@ -275,6 +285,68 @@ class SnapshotParserTest {
         val absent = parse("")
         assertThat(listOf(absent.chargePowerKw, absent.steeringHeat, absent.driverSeatHeat, absent.alarmSounding, absent.softwareVersion))
             .containsExactly(null, null, null, null, null)
+    }
+
+    @Test fun `connectivity is read exactly or not at all`() {
+        val full = parse(
+            """"wifi_status":"connected","wifi_ssid":"Garage","wifi_dbm":-58.0,"wifi_mhz":5200.0,"wifi_mbps":433,""" +
+                """"cell_carrier":"Demo Mobile","cell_mode":"LTE","cell_dbm":"-97"""",
+        )
+        assertThat(full.wifiStatus).isEqualTo(WifiStatus.CONNECTED)
+        assertThat(full.wifiSsid).isEqualTo("Garage")
+        assertThat(full.wifiDbm).isEqualTo(-58)
+        assertThat(full.wifiMhz).isEqualTo(5200)
+        assertThat(full.wifiMbps).isEqualTo(433)
+        assertThat(full.cellCarrier).isEqualTo("Demo Mobile")
+        assertThat(full.cellMode).isEqualTo("LTE")
+        assertThat(full.cellDbm).isEqualTo(-97)
+        assertThat(SnapshotParser.parse(SnapshotParser.encode(full))).isEqualTo(full)
+
+        // Every status the integration can report, by its own name.
+        assertThat(WifiStatus.entries.map { parse(""""wifi_status":"${it.wire}"""").wifiStatus }).containsExactlyElementsIn(WifiStatus.entries).inOrder()
+        assertThat(parse(""""wifi_mhz":2412,"wifi_mbps":1""").let { it.wifiMhz to it.wifiMbps }).isEqualTo(2412 to 1)
+        // A network named only with digits arrives from Home Assistant as a number.
+        assertThat(parse(""""wifi_ssid":5551234""").wifiSsid).isEqualTo("5551234")
+
+        // Anything else is "not reported": never connected, never a made-up number.
+        for (bad in listOf("\"Connected\"", "\"on\"", "\"unavailable\"", "true", "1", "null")) {
+            assertThat(parse(""""wifi_status":$bad""").wifiStatus).isNull()
+        }
+        // A frequency in GHz, a band number or zero is not a frequency in MHz.
+        for (bad in listOf("5.2", "5", "0", "999", "8001", "-5200", "\"unknown\"", "null", "true")) {
+            assertThat(parse(""""wifi_mhz":$bad""").wifiMhz).isNull()
+        }
+        for (bad in listOf("0", "-1", "86.7", "100001", "\"fast\"", "null", "true")) {
+            assertThat(parse(""""wifi_mbps":$bad""").wifiMbps).isNull()
+        }
+        for (bad in listOf("0", "12", "-255", "\"unknown\"", "null")) {
+            assertThat(parse(""""wifi_dbm":$bad""").wifiDbm).isNull()
+            assertThat(parse(""""cell_dbm":$bad""").cellDbm).isNull()
+        }
+        for (bad in listOf("\"\"", "\"   \"", "null", "true", "1.5", "[\"a\"]")) {
+            assertThat(parse(""""wifi_ssid":$bad""").wifiSsid).isNull()
+            assertThat(parse(""""cell_carrier":$bad""").cellCarrier).isNull()
+            assertThat(parse(""""cell_mode":$bad""").cellMode).isNull()
+        }
+        assertThat(parse(""""wifi_ssid":"${"n".repeat(60)}"""").wifiSsid).hasLength(32)
+        assertThat(parse(""""cell_carrier":"${"c".repeat(60)}"""").cellCarrier).hasLength(24)
+
+        // A package from before these fields existed: nothing reported, nothing invented.
+        val absent = parse(""""schema_version":1,"battery_pct":76""")
+        assertThat(listOf(absent.wifiStatus, absent.wifiSsid, absent.wifiDbm, absent.wifiMhz, absent.wifiMbps, absent.cellCarrier, absent.cellMode, absent.cellDbm))
+            .containsExactly(null, null, null, null, null, null, null, null)
+        assertThat(absent.batteryPct).isEqualTo(76)
+    }
+
+    @Test fun `connectivity fields grant nothing and change no other reading`() {
+        val plain = SnapshotParser.parse(Fixtures.R2_EXAMPLE)!!
+        val withLinks = SnapshotParser.parse(
+            Fixtures.R2_EXAMPLE.replace("\"schema_version\": 1,", "\"schema_version\": 1, \"wifi_status\": \"connected\", \"cell_dbm\": -85,"),
+        )!!
+        assertThat(withLinks.wifiStatus).isEqualTo(WifiStatus.CONNECTED)
+        assertThat(withLinks.copy(wifiStatus = null, cellDbm = null)).isEqualTo(plain)
+        assertThat(withLinks.allowedActions).isEqualTo(plain.allowedActions)
+        assertThat(withLinks.supportedActions).isEqualTo(plain.supportedActions)
     }
 
     @Test fun `the cached form round-trips and carries nothing beyond the known fields`() {

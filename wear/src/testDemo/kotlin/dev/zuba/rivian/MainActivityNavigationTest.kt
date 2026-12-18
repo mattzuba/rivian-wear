@@ -3,11 +3,14 @@ package dev.zuba.rivian
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -71,6 +74,7 @@ class MainActivityNavigationTest {
             intent("confirm", "unlock"),
             intent("details", "LOCK", "command" to "lock", "action" to "unlock", "confirmed" to "true"),
             intent("frunk_close"),
+            intent("connectivity"),
         )
 
         for (first in intents) {
@@ -149,6 +153,76 @@ class MainActivityNavigationTest {
             compose.onNodeWithText("Unlock vehicle").assertDoesNotExist()
         }
         assertThat(backend.sentCommands.value).containsExactly(VehicleAction.UNLOCK)
+    }
+
+    /** Brings a row of the open list on screen. Rows far down a lazy list do not exist until then. */
+    private fun scrollTo(text: String) = compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
+
+    @Test fun `connectivity opens from details, shows the links, and goes back to details`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use { scenario ->
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            scrollTo("Connectivity")
+            compose.onNodeWithText("Wi-Fi · Cellular").assertExists()
+            compose.onNodeWithText("Connectivity").performClick()
+
+            waitFor("the connectivity screen") { compose.onAllNodesWithText("Wi-Fi").fetchSemanticsNodes().isNotEmpty() }
+            // Details is no longer on screen: its banner and its buttons are gone.
+            compose.onNodeWithText("Demo data").assertDoesNotExist()
+            compose.onNodeWithText("Settings").assertDoesNotExist()
+            for (text in listOf("Connected", "Garage", "Good · -58 dBm", "5 GHz", "433 Mbps")) {
+                scrollTo(text)
+                compose.onNodeWithText(text).assertExists()
+            }
+            for (text in listOf("Cellular", "Demo Mobile", "LTE", "Fair · -97 dBm")) {
+                scrollTo(text)
+                compose.onNodeWithText(text).assertExists()
+            }
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            // Details comes back where it was left, scrolled down to the button that led here.
+            waitFor("details to return") { compose.onAllNodesWithText("Settings").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Network type").assertDoesNotExist()
+            assertThat(scenario.state).isEqualTo(Lifecycle.State.RESUMED)
+        }
+        // Looking is all the screen does.
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `away from Wi-Fi the last network is not shown`() {
+        runBlocking { backend.selectScenario("conn_cell_only") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            scrollTo("Connectivity")
+            compose.onNodeWithText("Cellular").assertExists()
+            compose.onNodeWithText("Connectivity").performClick()
+            waitFor("the connectivity screen") { compose.onAllNodesWithText("Not connected").fetchSemanticsNodes().isNotEmpty() }
+            for (leftover in listOf("Garage", "5 GHz", "433 Mbps", "Good · -58 dBm")) compose.onNodeWithText(leftover).assertDoesNotExist()
+            scrollTo("Excellent · -79 dBm")
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `with no connectivity reported details has no connectivity button`() {
+        runBlocking { backend.selectScenario("conn_none") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            // Settings is the last row. With it on screen, the row above it would be too.
+            scrollTo("Settings")
+            compose.onNodeWithText("Refresh").assertExists()
+            compose.onNodeWithText("Connectivity").assertDoesNotExist()
+        }
+    }
+
+    @Test fun `an intent from outside cannot open the connectivity screen`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("connectivity")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            // Rows that exist only on the connectivity screen.
+            compose.onNodeWithText("Network type").assertDoesNotExist()
+            compose.onNodeWithText("Link speed").assertDoesNotExist()
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
     }
 
     @Test fun `after returning to the tile, opening the app again shows details, not the old confirmation`() {

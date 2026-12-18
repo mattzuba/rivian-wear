@@ -10,6 +10,7 @@ import dev.zuba.rivian.domain.TempUnit
 import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleHealth
 import dev.zuba.rivian.domain.VehicleSnapshot
+import dev.zuba.rivian.domain.WifiStatus
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONException
@@ -26,6 +27,10 @@ object SnapshotParser {
 
     private val REAR_ACTIONS = setOf(VehicleAction.LIFTGATE_OPEN, VehicleAction.LIFTGATE_CLOSE, VehicleAction.TAILGATE_DROP)
     private val LIFTGATE_ACTIONS = setOf(VehicleAction.LIFTGATE_OPEN, VehicleAction.LIFTGATE_CLOSE)
+
+    /** A Wi-Fi network name is at most 32 bytes. */
+    private const val MAX_SSID = 32
+    private const val MAX_NAME = 24
 
     /** Returns null if [body] is not a Home Assistant entity state object at all. */
     fun parse(body: String): VehicleSnapshot? {
@@ -90,6 +95,14 @@ object SnapshotParser {
             driverSeatHeat = attrs.text("driver_seat_heat")?.let(::heatLevel),
             alarmSounding = attrs.opt("alarm_sounding") as? Boolean,
             softwareVersion = attrs.text("software_version")?.take(24),
+            wifiStatus = attrs.text("wifi_status")?.let(WifiStatus::fromWire),
+            wifiSsid = attrs.name("wifi_ssid")?.take(MAX_SSID),
+            wifiDbm = attrs.dbm("wifi_dbm"),
+            wifiMhz = attrs.wholeNumber("wifi_mhz")?.takeIf { it in 1_000..8_000 },
+            wifiMbps = attrs.wholeNumber("wifi_mbps")?.takeIf { it in 1..100_000 },
+            cellCarrier = attrs.name("cell_carrier")?.take(MAX_NAME),
+            cellMode = attrs.name("cell_mode")?.take(MAX_NAME),
+            cellDbm = attrs.dbm("cell_dbm"),
         )
     }
 
@@ -122,6 +135,14 @@ object SnapshotParser {
         snapshot.driverSeatHeat?.let { attrs.put("driver_seat_heat", it.name.lowercase()) }
         snapshot.alarmSounding?.let { attrs.put("alarm_sounding", it) }
         snapshot.softwareVersion?.let { attrs.put("software_version", it) }
+        snapshot.wifiStatus?.let { attrs.put("wifi_status", it.wire) }
+        snapshot.wifiSsid?.let { attrs.put("wifi_ssid", it) }
+        snapshot.wifiDbm?.let { attrs.put("wifi_dbm", it) }
+        snapshot.wifiMhz?.let { attrs.put("wifi_mhz", it) }
+        snapshot.wifiMbps?.let { attrs.put("wifi_mbps", it) }
+        snapshot.cellCarrier?.let { attrs.put("cell_carrier", it) }
+        snapshot.cellMode?.let { attrs.put("cell_mode", it) }
+        snapshot.cellDbm?.let { attrs.put("cell_dbm", it) }
         return JSONObject()
             .put("state", snapshot.health.name.lowercase())
             .put("attributes", attrs)
@@ -194,6 +215,19 @@ object SnapshotParser {
 
     private fun JSONObject.wholeNumber(key: String): Int? =
         number(key)?.takeIf { it == Math.floor(it) && it in 0.0..1_000_000.0 }?.toInt()
+
+    /**
+     * A name someone else chose, such as a Wi-Fi network. Home Assistant renders a template
+     * result made only of digits as a number, so a network called "5551234" arrives as one.
+     */
+    private fun JSONObject.name(key: String): String? = when (val value = opt(key)) {
+        is String -> value.trim().takeIf { it.isNotEmpty() }
+        is Int, is Long -> value.toString()
+        else -> null
+    }
+
+    /** Signal strength in dBm: a negative number within what a radio can report. */
+    private fun JSONObject.dbm(key: String): Int? = number(key)?.takeIf { it in -150.0..-1.0 }?.roundToInt()
 
     /** Known action names from a JSON list. Anything else, including "frunk_close", is dropped. */
     private fun JSONObject.actions(key: String): Set<VehicleAction> {

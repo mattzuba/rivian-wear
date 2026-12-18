@@ -147,6 +147,60 @@ Things to know:
 If the watch shows a message after a tap, see
 [What the watch says after a tap](#what-the-watch-says-after-a-tap).
 
+## Optional: Wi-Fi and cellular details
+
+The app can show the vehicle's own Wi-Fi and cellular links on a **Connectivity** screen,
+opened from a button near the bottom of Details. The package already reads them, but **the
+Rivian integration creates these sensors disabled, and you have to enable them yourself.**
+Until you do, the watch shows no Connectivity button and everything else works as before.
+
+| Sensor, as the integration names it | The watch shows |
+| --- | --- |
+| Wi-Fi connection status | Connected, not connected, scanning and so on |
+| Wi-Fi network | The name of the network the vehicle is on |
+| Wi-Fi signal strength | Excellent, Good, Fair or Poor, with the figure in dBm |
+| Wi-Fi frequency | The band: 2.4, 5 or 6 GHz |
+| Wi-Fi link speed | The link speed in Mbps |
+| Cellular carrier | The carrier |
+| Cellular mode | The network type |
+| Cellular signal strength | Excellent, Good, Fair or Poor, with the figure in dBm |
+
+The integration also has **Wi-Fi signal bars**, **Cellular signal bars** and **Wi-Fi
+security**. The watch does not use them, so they can stay disabled.
+
+To enable them:
+
+1. Open **Settings → Devices & services → Rivian (Unofficial)** and open the vehicle's
+   device.
+2. Under **Diagnostic**, click the line that says how many entities are disabled or not
+   shown. The eight sensors above are in that list.
+3. Click one, then the gear icon, turn on **Enabled** and press **Update**. Repeat for each
+   one you want. You can enable only some: the watch shows what it gets.
+4. Wait about a minute. Home Assistant reloads the integration by itself, and the sensors
+   get their first values the next time the vehicle reports.
+5. In **Developer Tools → States**, open `sensor.rivian_watch_snapshot`. The attributes
+   `wifi_status`, `wifi_dbm`, `cell_dbm` and the rest now have values. On the watch,
+   refresh Details; the **Connectivity** button appears above **Settings** and names the
+   links in use, for example "Wi-Fi · Cellular".
+
+Nothing in the package needs to change, and nothing needs restarting. If an attribute stays
+empty after its sensor has a value, the sensor has a different entity ID on your install; the
+[check below](#a-reading-is-empty-or-wrong) lists these sensors too.
+
+Things to know:
+
+- **These are the vehicle's last report, not a live test.** A sleeping vehicle keeps the
+  values it last sent, under the same last-read time and stale warning as everything else.
+- **Excellent, Good, Fair and Poor are a convention, not a measurement.** For Wi-Fi the
+  watch calls -50 dBm or better Excellent, down to -60 Good, down to -70 Fair, and anything
+  weaker Poor. For cellular the steps are -80, -90 and -100, the usual ones for an LTE
+  signal. The figure in dBm is always shown beside the word.
+- **The Wi-Fi network name goes to your watch**, where it is kept with the rest of the last
+  reading. To leave it out, do not enable the **Wi-Fi network** sensor, or delete the
+  `wifi_ssid` lines from `rivian_watch.yaml`.
+- While the vehicle is not on Wi-Fi, the watch shows only the Wi-Fi status, never the last
+  network, signal, band or speed.
+
 ---
 
 ## Troubleshooting
@@ -198,7 +252,15 @@ on your install, open **Developer Tools → Template**, clear the box and paste 
   'Software':              'update.' ~ p ~ '_software',
   'Vehicle updates':       'binary_sensor.' ~ p ~ '_vehicle_updates',
   'No updates since':      'sensor.' ~ p ~ '_no_updates_since',
-  'Gear selector':         'sensor.' ~ p ~ '_gear_selector'
+  'Gear selector':         'sensor.' ~ p ~ '_gear_selector',
+  'Wi-Fi status':          'sensor.' ~ p ~ '_wi_fi_connection_status',
+  'Wi-Fi network':         'sensor.' ~ p ~ '_wi_fi_network',
+  'Wi-Fi strength':        'sensor.' ~ p ~ '_wi_fi_signal_strength',
+  'Wi-Fi frequency':       'sensor.' ~ p ~ '_wi_fi_frequency',
+  'Wi-Fi link speed':      'sensor.' ~ p ~ '_wi_fi_link_speed',
+  'Cellular carrier':      'sensor.' ~ p ~ '_cellular_carrier',
+  'Cellular mode':         'sensor.' ~ p ~ '_cellular_mode',
+  'Cellular strength':     'sensor.' ~ p ~ '_cellular_signal_strength'
 } %}
 {% for label, id in ids.items() -%}
 {{ label }}: {{ states(id) }} {{ state_attr(id, 'unit_of_measurement') or '' }}{{ '' if device_id(id) else '   <-- NOT FOUND' }}
@@ -213,6 +275,9 @@ The result lists a label, the current state and the unit. It prints no entity ID
   different ID. Find the real ID on the vehicle's device page and type it in full in
   `rivian_watch.yaml`, everywhere the default appears. Then reload **Template entities** and
   **Scripts**.
+- **The eight Wi-Fi and cellular rows are marked `NOT FOUND`.** That is normal until you
+  enable those sensors; see
+  [Wi-Fi and cellular details](#optional-wi-fi-and-cellular-details). They are optional.
 - **`Devices these belong to` is not 1.** The prefix matches entities of more than one
   vehicle. Fix the IDs before going on.
 - **The lock, covers, climate and switches are all missing.** This usually means the
@@ -308,8 +373,9 @@ Restoring the backup is never needed just to undo this.
 integration's own update warning. Each attribute is one tidied-up value: Rivian's many
 charger states become one of six, and the lock entity and the lock sensor are cross-checked
 and become `unknown` if they disagree. A value HA cannot provide is left empty; it is never
-turned into zero, "unlocked" or "stopped". The snapshot holds no VIN, location or name, and
-the app asks HA for nothing else. Changing it changes nothing on the vehicle.
+turned into zero, "unlocked" or "stopped". The snapshot holds no VIN, location or vehicle
+name, and the app asks HA for nothing else. If you enable the optional Wi-Fi sensors it does
+hold the name of the Wi-Fi network the vehicle is on. Changing it changes nothing on the vehicle.
 
 **Background refresh.** While the tile is installed, the watch reads the snapshot about every
 15 minutes when it has a network, at the system's discretion. Turn it off under the app's
@@ -318,4 +384,6 @@ immediately.
 
 **What has been tried.** These steps follow a setup that was done on Home Assistant OS with
 Core 2026.12.2, integration 2.1.0 and an R2. The steps for undoing have been checked offline
-only. [compatibility.md](compatibility.md) has the details.
+only. The Wi-Fi and cellular sensors were enabled on that setup and the Connectivity screen
+was used on the watch.
+[compatibility.md](compatibility.md) has the details.

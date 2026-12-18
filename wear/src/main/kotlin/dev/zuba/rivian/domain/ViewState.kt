@@ -30,6 +30,18 @@ data class StatusLine(val text: String, val warning: Boolean = false)
 data class DetailRow(val label: String, val value: String)
 
 /**
+ * The vehicle's Wi-Fi and cellular links as it last reported them. These are not live: an
+ * asleep or unreachable vehicle keeps its last values, and the screen's status line and
+ * last-read time say how far to trust them.
+ */
+data class ConnectivityUi(
+    /** One short line for the button that opens the screen: the links in use, e.g. "Wi-Fi · Cellular". */
+    val summary: String,
+    val wifi: List<DetailRow>,
+    val cellular: List<DetailRow>,
+)
+
+/**
  * Renderer-independent description of what to show. The tile and the Compose screens
  * both draw this and add no logic of their own.
  */
@@ -47,6 +59,8 @@ data class VehicleViewState(
     /** The subset shown on the tile, in the same fixed order. */
     val tileControls: List<ControlUi>,
     val details: List<DetailRow>,
+    /** Null when the Home Assistant package reports nothing about connectivity: no button, no screen. */
+    val connectivity: ConnectivityUi? = null,
     /** Why controls are status only, when that needs explaining on the details screen. */
     val controlsNote: String?,
     /** When this state must be replaced by its stale fallback even if nothing redraws it. */
@@ -145,6 +159,7 @@ object ViewStateReducer {
             controls = controls,
             tileControls = controls.filter { it.id in TILE_ELIGIBLE }.take(TILE_CONTROL_SLOTS),
             details = snapshot?.let(::detailRows).orEmpty(),
+            connectivity = snapshot?.let(::connectivity),
             controlsNote = controlsNote,
             staleAt = readAt?.takeIf { !readIsOld }?.plus(STALE_AFTER),
             contentDescription = buildString {
@@ -252,6 +267,75 @@ object ViewStateReducer {
         }
         s.vehicleModel?.takeIf { it.isNotBlank() }?.let { add(DetailRow("Model", it)) }
         s.softwareVersion?.takeIf { it.isNotBlank() }?.let { add(DetailRow("Software", it)) }
+    }
+
+    /** Only what was reported. With nothing reported there is no connectivity to show at all. */
+    private fun connectivity(s: VehicleSnapshot): ConnectivityUi? {
+        // A network name, signal, band or speed left over from the last connection would read as current.
+        val wifiLinked = s.wifiStatus == null || s.wifiStatus == WifiStatus.CONNECTED
+
+        val wifi = buildList {
+            s.wifiStatus?.let { add(DetailRow("Status", wifiStatusText(it))) }
+            if (wifiLinked) {
+                s.wifiSsid?.takeIf { it.isNotBlank() }?.let { add(DetailRow("Network", it)) }
+                signalText(s.wifiDbm, WIFI_SIGNAL)?.let { add(DetailRow("Signal", it)) }
+                wifiBand(s.wifiMhz)?.let { add(DetailRow("Band", it)) }
+                s.wifiMbps?.takeIf { it in 1..100_000 }?.let { add(DetailRow("Link speed", "$it Mbps")) }
+            }
+        }
+        val cellular = buildList {
+            s.cellCarrier?.takeIf { it.isNotBlank() }?.let { add(DetailRow("Carrier", it)) }
+            s.cellMode?.takeIf { it.isNotBlank() }?.let { add(DetailRow("Network type", it)) }
+            signalText(s.cellDbm, CELLULAR_SIGNAL)?.let { add(DetailRow("Signal", it)) }
+        }
+        if (wifi.isEmpty() && cellular.isEmpty()) return null
+
+        // The vehicle reports no cellular status, so cellular counts as in use whenever it reports any of it.
+        val inUse = listOfNotNull(
+            "Wi-Fi".takeIf { wifiLinked && wifi.isNotEmpty() },
+            "Cellular".takeIf { cellular.isNotEmpty() },
+        )
+        return ConnectivityUi(inUse.joinToString(" · ").ifEmpty { "Not connected" }, wifi, cellular)
+    }
+
+    private fun wifiStatusText(status: WifiStatus): String = when (status) {
+        WifiStatus.NOT_CONNECTED -> "Not connected"
+        WifiStatus.CONNECTED -> "Connected"
+        WifiStatus.SCANNING -> "Scanning"
+        WifiStatus.CONNECTING -> "Connecting"
+        WifiStatus.DISCONNECTING -> "Disconnecting"
+        WifiStatus.CONNECTION_FAILED -> "Connection failed"
+        WifiStatus.DISABLED -> "Off"
+        WifiStatus.SCAN_FAILURE -> "Scan failed"
+    }
+
+    /** The weakest signal, in dBm, that still earns each word. Anything weaker is "Poor". */
+    private class SignalZones(val excellent: Int, val good: Int, val fair: Int)
+
+    // The zones in common use. Wi-Fi is judged on received signal strength. Cellular is judged
+    // as LTE reference signal power, which reads about 20 dB lower for the same quality.
+    private val WIFI_SIGNAL = SignalZones(excellent = -50, good = -60, fair = -70)
+    private val CELLULAR_SIGNAL = SignalZones(excellent = -80, good = -90, fair = -100)
+
+    /** "Good · -58 dBm". The number stays beside the word because the zones are a convention. */
+    private fun signalText(dbm: Int?, zones: SignalZones): String? {
+        if (dbm == null || dbm !in -150..-1) return null
+        val quality = when {
+            dbm >= zones.excellent -> "Excellent"
+            dbm >= zones.good -> "Good"
+            dbm >= zones.fair -> "Fair"
+            else -> "Poor"
+        }
+        return "$quality · $dbm dBm"
+    }
+
+    /** The band a channel frequency belongs to. A frequency in no Wi-Fi band is not shown. */
+    private fun wifiBand(mhz: Int?): String? = when (mhz) {
+        null -> null
+        in 2400..2500 -> "2.4 GHz"
+        in 4900..5924 -> "5 GHz"
+        in 5925..7125 -> "6 GHz"
+        else -> null
     }
 
     private fun formatMinutes(minutes: Int): String =

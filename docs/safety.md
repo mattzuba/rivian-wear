@@ -92,7 +92,8 @@ The complete list of requests the app can make:
 
 ## What is stored on the watch
 
-The Home Assistant address, the last reading, and the sign-in. The sign-in is encrypted with
+The Home Assistant address, the last reading, and the sign-in. If you enable the optional
+Wi-Fi sensors, the last reading includes the name of the Wi-Fi network the vehicle is on. The sign-in is encrypted with
 a key held by the watch's secure hardware keystore. None of it is included in backups or
 device transfers. **Settings → Disconnect** erases all of it, even offline, and tells you
 whether Home Assistant confirmed that the sign-in was revoked.

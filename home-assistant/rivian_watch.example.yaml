@@ -225,6 +225,57 @@ template:
             {%- set v = state_attr("update.CHANGE_ME_software", "installed_version") -%}
             {{ (v | string)[:24] if v else none }}
 
+          # ---- Connectivity (optional) ----
+          # The vehicle's own Wi-Fi and cellular links, as it last reported them. The Rivian
+          # integration creates these eight sensors DISABLED, so each one reads "not reported"
+          # until you enable it in Home Assistant (docs/home-assistant-setup.md says how).
+          # With none enabled the watch simply shows no Connectivity button.
+
+          # not_connected, connected, scanning, connecting, disconnecting, connection_failed,
+          # disabled or scan_failure. Anything else is "not reported".
+          wifi_status: >-
+            {%- set v = states('sensor.CHANGE_ME_wi_fi_connection_status') -%}
+            {{ v if v in ['not_connected', 'connected', 'scanning', 'connecting', 'disconnecting', 'connection_failed', 'disabled', 'scan_failure'] else none }}
+
+          # The name of the Wi-Fi network the vehicle is on. It goes to your watch and nowhere
+          # else. Delete these three lines if you would rather not send it.
+          wifi_ssid: >-
+            {%- set v = states('sensor.CHANGE_ME_wi_fi_network') -%}
+            {{ none if v in ['unknown', 'unavailable', 'none', ''] else (v | string)[:32] }}
+
+          # Signal strength in dBm. The watch turns it into Excellent, Good, Fair or Poor.
+          wifi_dbm: >-
+            {%- set v = states('sensor.CHANGE_ME_wi_fi_signal_strength') -%}
+            {{ (v | float | round(0)) if is_number(v) and -150 <= (v | float) <= -1 else none }}
+
+          # The channel's frequency in MHz, whichever unit Home Assistant shows it in. The
+          # watch shows only the band: 2.4, 5 or 6 GHz.
+          wifi_mhz: >-
+            {%- set id = 'sensor.CHANGE_ME_wi_fi_frequency' -%}
+            {%- set v = states(id) -%}
+            {%- set per = {'MHz': 1, 'GHz': 1000, 'kHz': 0.001}.get(state_attr(id, 'unit_of_measurement')) -%}
+            {%- set mhz = (v | float) * per if is_number(v) and per else none -%}
+            {{ (mhz | round(0)) if mhz is not none and 1000 <= mhz <= 8000 else none }}
+
+          # Link speed in Mbit/s, whichever unit Home Assistant shows it in.
+          wifi_mbps: >-
+            {%- set id = 'sensor.CHANGE_ME_wi_fi_link_speed' -%}
+            {%- set v = states(id) -%}
+            {%- set per = {'Mbit/s': 1, 'Gbit/s': 1000, 'kbit/s': 0.001}.get(state_attr(id, 'unit_of_measurement')) -%}
+            {%- set mbps = (v | float) * per if is_number(v) and per else none -%}
+            {{ (mbps | round(0)) if mbps is not none and 1 <= mbps <= 100000 else none }}
+
+          cell_carrier: >-
+            {%- set v = states('sensor.CHANGE_ME_cellular_carrier') -%}
+            {{ none if v in ['unknown', 'unavailable', 'none', ''] else (v | string)[:24] }}
+          # The network type as the vehicle names it.
+          cell_mode: >-
+            {%- set v = states('sensor.CHANGE_ME_cellular_mode') -%}
+            {{ none if v in ['unknown', 'unavailable', 'none', ''] else (v | string)[:24] }}
+          cell_dbm: >-
+            {%- set v = states('sensor.CHANGE_ME_cellular_signal_strength') -%}
+            {{ (v | float | round(0)) if is_number(v) and -150 <= (v | float) <= -1 else none }}
+
           # Empty is normal. It is the time updates stopped, not a sample time.
           no_updates_since: >-
             {%- set v = states('sensor.CHANGE_ME_no_updates_since') -%}

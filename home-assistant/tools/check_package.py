@@ -38,7 +38,10 @@ ATTRIBUTES = {
     "charge_state", "charge_limit_pct", "charge_minutes_left", "charge_power_kw", "cabin_temp",
     "target_temp", "temp_unit", "preconditioning", "steering_heat", "driver_seat_heat",
     "alarm_sounding", "software_version", "no_updates_since",
+    "wifi_status", "wifi_ssid", "wifi_dbm", "wifi_mhz", "wifi_mbps", "cell_carrier", "cell_mode", "cell_dbm",
 }
+
+CONNECTIVITY = ("wifi_status", "wifi_ssid", "wifi_dbm", "wifi_mhz", "wifi_mbps", "cell_carrier", "cell_mode", "cell_dbm")
 
 
 def is_number(value):
@@ -165,6 +168,15 @@ R2_ENTITIES = {
     "binary_sensor.car_gear_guard_alarm": "off",
     "switch.car_alarm": "off",
     "update.car_software": ("off", {"installed_version": "2026.46.0", "latest_version": "2026.46.0"}),
+    "sensor.car_wi_fi_connection_status": "connected",
+    "sensor.car_wi_fi_network": "Garage",
+    "sensor.car_wi_fi_signal_strength": ("-58", {"unit_of_measurement": "dBm"}),
+    # Home Assistant shows this sensor in GHz unless the user changes it.
+    "sensor.car_wi_fi_frequency": ("5.2", {"unit_of_measurement": "GHz"}),
+    "sensor.car_wi_fi_link_speed": ("433", {"unit_of_measurement": "Mbit/s"}),
+    "sensor.car_cellular_carrier": "Demo Mobile",
+    "sensor.car_cellular_mode": "LTE",
+    "sensor.car_cellular_signal_strength": ("-97", {"unit_of_measurement": "dBm"}),
 }
 
 R2_ACTIONS = ["climate_start", "climate_stop", "lock", "unlock", "liftgate_open", "liftgate_close", "frunk_open",
@@ -490,7 +502,7 @@ def main():
     check("untouched rear kind", attrs["rear_kind"], "none")
     for key in ("vehicle_model", "battery_pct", "range_value", "range_unit", "rear_state", "charge_limit_pct", "charge_minutes_left",
                 "charge_power_kw", "cabin_temp", "temp_unit", "target_temp", "preconditioning", "steering_heat",
-                "driver_seat_heat", "alarm_sounding", "software_version", "no_updates_since"):
+                "driver_seat_heat", "alarm_sounding", "software_version", "no_updates_since") + CONNECTIVITY:
         check(f"untouched {key}", attrs[key], None)
     for key in ("lock_state", "frunk_state", "charge_state"):
         check(f"untouched {key}", attrs[key], "unknown")
@@ -506,6 +518,8 @@ def main():
         "charge_limit_pct": 80.0, "charge_minutes_left": 42.0, "charge_power_kw": 11.5, "cabin_temp": 104.0,
         "target_temp": 72.0, "temp_unit": "°F", "preconditioning": False, "steering_heat": False,
         "driver_seat_heat": "off", "alarm_sounding": False, "software_version": "2026.46.0", "no_updates_since": None,
+        "wifi_status": "connected", "wifi_ssid": "Garage", "wifi_dbm": -58.0, "wifi_mhz": 5200.0, "wifi_mbps": 433.0,
+        "cell_carrier": "Demo Mobile", "cell_mode": "LTE", "cell_dbm": -97.0,
     }
     for key, value in expected.items():
         check(f"r2 {key}", r2["attributes"][key], value)
@@ -619,6 +633,41 @@ def main():
         check(f"seat {raw}", one("driver_seat_heat", select__car_seat_front_left_heat=raw), level)
     check("alarm sounding", one("alarm_sounding", binary_sensor__car_gear_guard_alarm="on"), True)
     check("alarm unknown", one("alarm_sounding", binary_sensor__car_gear_guard_alarm="unavailable"), None)
+
+    # ---- Connectivity: optional sensors the integration ships disabled ----
+    # A sensor that is not enabled does not exist: every field is then "not reported".
+    without = {k: v for k, v in R2_ENTITIES.items() if "wi_fi" not in k and "cellular" not in k}
+    disabled = render(r2_text, without)["attributes"]
+    for key in CONNECTIVITY:
+        check(f"connectivity sensors not enabled: {key}", disabled[key], None)
+    check("connectivity sensors not enabled: the rest is unchanged", disabled["battery_pct"], 76.0)
+    for status in ("not_connected", "connected", "scanning", "connecting", "disconnecting", "connection_failed", "disabled", "scan_failure"):
+        check(f"wifi status {status}", one("wifi_status", sensor__car_wi_fi_connection_status=status), status)
+    for status in ("unknown", "unavailable", "Connected", "on", ""):
+        check(f"wifi status {status!r}", one("wifi_status", sensor__car_wi_fi_connection_status=status), None)
+    # Frequency and link speed are read in whichever unit Home Assistant shows them.
+    for raw, unit, mhz in (("5.2", "GHz", 5200.0), ("2.437", "GHz", 2437.0), ("5200", "MHz", 5200.0), ("2412", "MHz", 2412.0),
+                           ("6.115", "GHz", 6115.0), ("5200000", "kHz", 5200.0),
+                           # Not a Wi-Fi frequency, an unknown unit, or no unit at all: not reported.
+                           ("0", "GHz", None), ("5", "MHz", None), ("5200", "GHz", None), ("5.2", "THz", None),
+                           ("5200", None, None), ("unknown", "GHz", None), ("unavailable", "GHz", None)):
+        state = (raw, {"unit_of_measurement": unit} if unit else {})
+        check(f"wifi_mhz {raw} {unit}", one("wifi_mhz", sensor__car_wi_fi_frequency=state), mhz)
+    for raw, unit, mbps in (("433", "Mbit/s", 433.0), ("0.866", "Gbit/s", 866.0), ("72200", "kbit/s", 72.0), ("86.7", "Mbit/s", 87.0),
+                            ("0", "Mbit/s", None), ("-1", "Mbit/s", None), ("433", "MB/s", None), ("433", None, None),
+                            ("unknown", "Mbit/s", None), ("unavailable", "Mbit/s", None)):
+        state = (raw, {"unit_of_measurement": unit} if unit else {})
+        check(f"wifi_mbps {raw} {unit}", one("wifi_mbps", sensor__car_wi_fi_link_speed=state), mbps)
+    for field, entity in (("wifi_dbm", "sensor__car_wi_fi_signal_strength"), ("cell_dbm", "sensor__car_cellular_signal_strength")):
+        check(f"{field} rounds", one(field, **{entity: "-61.4"}), -61.0)
+        # The integration reports "no reading" as unknown; zero and positive are not signal strengths.
+        for raw in ("unknown", "unavailable", "0", "12", "-255", "strong"):
+            check(f"{field} {raw!r}", one(field, **{entity: raw}), None)
+    for field, entity, cap in (("wifi_ssid", "sensor__car_wi_fi_network", 32), ("cell_carrier", "sensor__car_cellular_carrier", 24),
+                               ("cell_mode", "sensor__car_cellular_mode", 24)):
+        for raw in ("unknown", "unavailable", ""):
+            check(f"{field} {raw!r}", one(field, **{entity: raw}), None)
+        check(f"{field} capped", one(field, **{entity: "x" * 60}), "x" * cap)
 
     # ---- Cabin ----
     check("target LO", one("target_temp", climate__car_cabin_climate=("off", {"temperature": 0})), None)

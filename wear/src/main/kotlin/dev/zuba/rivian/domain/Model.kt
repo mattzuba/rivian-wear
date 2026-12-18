@@ -16,6 +16,25 @@ enum class RearKind { LIFTGATE, TAILGATE, NONE }
 /** A heated seat's setting as the vehicle reports it. */
 enum class HeatLevel { OFF, LOW, MEDIUM, HIGH }
 
+/**
+ * The vehicle's Wi-Fi link as it last reported it. The wire names are the Rivian
+ * integration's own; anything else is "not reported".
+ */
+enum class WifiStatus(val wire: String) {
+    NOT_CONNECTED("not_connected"),
+    CONNECTED("connected"),
+    SCANNING("scanning"),
+    CONNECTING("connecting"),
+    DISCONNECTING("disconnecting"),
+    CONNECTION_FAILED("connection_failed"),
+    DISABLED("disabled"),
+    SCAN_FAILURE("scan_failure");
+
+    companion object {
+        fun fromWire(wire: String): WifiStatus? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
 /** Update health reported by the Home Assistant snapshot sensor, not by this app. */
 enum class VehicleHealth { OK, STALE, UNKNOWN }
 
@@ -80,6 +99,20 @@ data class VehicleSnapshot(
     val driverSeatHeat: HeatLevel? = null,
     val alarmSounding: Boolean? = null,
     val softwareVersion: String? = null,
+    // Connectivity: what the vehicle last told Rivian about its own links. All optional; a
+    // package without these fields simply has no Connectivity screen.
+    val wifiStatus: WifiStatus? = null,
+    /** The Wi-Fi network's name. Shown on the watch only; never logged. */
+    val wifiSsid: String? = null,
+    val wifiDbm: Int? = null,
+    /** The channel's frequency. Only its band (2.4, 5 or 6 GHz) is shown. */
+    val wifiMhz: Int? = null,
+    /** Link speed in Mbit/s. */
+    val wifiMbps: Int? = null,
+    val cellCarrier: String? = null,
+    /** The cellular network type as the vehicle names it, e.g. "LTE". */
+    val cellMode: String? = null,
+    val cellDbm: Int? = null,
 ) {
     val schemaSupported: Boolean get() = schemaVersion == SUPPORTED_SCHEMA_VERSION
 }

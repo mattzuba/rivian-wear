@@ -127,6 +127,108 @@ class ViewStateReducerTest {
         }
     }
 
+    private fun linked(s: VehicleSnapshot = r2()) = s.copy(
+        wifiStatus = WifiStatus.CONNECTED, wifiSsid = "Garage", wifiDbm = -58, wifiMhz = 5200, wifiMbps = 433,
+        cellCarrier = "Demo Mobile", cellMode = "LTE", cellDbm = -97,
+    )
+
+    private fun connectivityOf(s: VehicleSnapshot) = reduce(fresh(s)).connectivity
+
+    @Test fun `connectivity lists what the vehicle reported, and its summary names the links in use`() {
+        val connectivity = connectivityOf(linked())!!
+        assertThat(connectivity.summary).isEqualTo("Wi-Fi · Cellular")
+        assertThat(connectivity.wifi).containsExactly(
+            DetailRow("Status", "Connected"), DetailRow("Network", "Garage"), DetailRow("Signal", "Good · -58 dBm"),
+            DetailRow("Band", "5 GHz"), DetailRow("Link speed", "433 Mbps"),
+        ).inOrder()
+        assertThat(connectivity.cellular).containsExactly(
+            DetailRow("Carrier", "Demo Mobile"), DetailRow("Network type", "LTE"), DetailRow("Signal", "Fair · -97 dBm"),
+        ).inOrder()
+    }
+
+    @Test fun `with nothing reported there is no connectivity at all`() {
+        // An older Home Assistant package, or none of the optional sensors enabled.
+        assertThat(connectivityOf(r2())).isNull()
+        assertThat(reduce(fresh(null, ReadIssue.MISSING_PACKAGE)).connectivity).isNull()
+        assertThat(reduce(VehicleData()).connectivity).isNull()
+        // Blank names and out-of-range numbers are not readings.
+        assertThat(connectivityOf(r2().copy(wifiSsid = " ", cellCarrier = "", wifiDbm = 0, cellDbm = 40, wifiMhz = 900, wifiMbps = 0))).isNull()
+    }
+
+    @Test fun `signal strength is a word and the number, by the common zones`() {
+        fun wifi(dbm: Int) = connectivityOf(r2().copy(wifiDbm = dbm))!!.wifi.single().value
+        fun cell(dbm: Int) = connectivityOf(r2().copy(cellDbm = dbm))!!.cellular.single().value
+        // Each boundary, and the value just weaker than it.
+        assertThat(listOf(-30, -50, -51, -60, -61, -70, -71, -95).map(::wifi)).containsExactly(
+            "Excellent · -30 dBm", "Excellent · -50 dBm", "Good · -51 dBm", "Good · -60 dBm",
+            "Fair · -61 dBm", "Fair · -70 dBm", "Poor · -71 dBm", "Poor · -95 dBm",
+        ).inOrder()
+        assertThat(listOf(-65, -80, -81, -90, -91, -100, -101, -125).map(::cell)).containsExactly(
+            "Excellent · -65 dBm", "Excellent · -80 dBm", "Good · -81 dBm", "Good · -90 dBm",
+            "Fair · -91 dBm", "Fair · -100 dBm", "Poor · -101 dBm", "Poor · -125 dBm",
+        ).inOrder()
+        // The same number is judged differently on each link.
+        assertThat(wifi(-85)).startsWith("Poor")
+        assertThat(cell(-85)).startsWith("Good")
+    }
+
+    @Test fun `the Wi-Fi band is named from the channel frequency`() {
+        fun band(mhz: Int) = connectivityOf(r2().copy(wifiMhz = mhz))?.wifi?.single()
+        for (mhz in listOf(2412, 2437, 2484)) assertThat(band(mhz)).isEqualTo(DetailRow("Band", "2.4 GHz"))
+        for (mhz in listOf(5180, 5200, 5825)) assertThat(band(mhz)).isEqualTo(DetailRow("Band", "5 GHz"))
+        for (mhz in listOf(5955, 6115, 7115)) assertThat(band(mhz)).isEqualTo(DetailRow("Band", "6 GHz"))
+        // A frequency in no Wi-Fi band is left out rather than guessed at.
+        for (mhz in listOf(0, 5, 900, 3500, 60480)) assertThat(band(mhz)).isNull()
+    }
+
+    @Test fun `only the half that was reported is shown`() {
+        val wifiOnly = connectivityOf(r2().copy(wifiStatus = WifiStatus.CONNECTED, wifiMbps = 866))!!
+        assertThat(wifiOnly.cellular).isEmpty()
+        assertThat(wifiOnly.summary).isEqualTo("Wi-Fi")
+        assertThat(wifiOnly.wifi).containsExactly(DetailRow("Status", "Connected"), DetailRow("Link speed", "866 Mbps")).inOrder()
+
+        val cellOnly = connectivityOf(r2().copy(cellCarrier = "Demo Mobile", cellDbm = -101))!!
+        assertThat(cellOnly.wifi).isEmpty()
+        assertThat(cellOnly.summary).isEqualTo("Cellular")
+        assertThat(cellOnly.cellular).containsExactly(DetailRow("Carrier", "Demo Mobile"), DetailRow("Signal", "Poor · -101 dBm")).inOrder()
+
+        // A network name with no status still counts as Wi-Fi in use.
+        assertThat(connectivityOf(r2().copy(wifiSsid = "Garage"))!!.summary).isEqualTo("Wi-Fi")
+    }
+
+    @Test fun `a Wi-Fi link that is not up shows its status and nothing left over from the last connection`() {
+        val texts = mapOf(
+            WifiStatus.NOT_CONNECTED to "Not connected", WifiStatus.SCANNING to "Scanning", WifiStatus.CONNECTING to "Connecting",
+            WifiStatus.DISCONNECTING to "Disconnecting", WifiStatus.CONNECTION_FAILED to "Connection failed",
+            WifiStatus.DISABLED to "Off", WifiStatus.SCAN_FAILURE to "Scan failed",
+        )
+        assertThat(texts.keys + WifiStatus.CONNECTED).containsExactlyElementsIn(WifiStatus.entries)
+        for ((status, text) in texts) {
+            val connectivity = connectivityOf(linked().copy(wifiStatus = status))!!
+            assertThat(connectivity.wifi).containsExactly(DetailRow("Status", text))
+            // Only cellular is in use, so only cellular is named on the button.
+            assertThat(connectivity.summary).isEqualTo("Cellular")
+        }
+        // With Wi-Fi down and no cellular reported, nothing is in use.
+        assertThat(connectivityOf(r2().copy(wifiStatus = WifiStatus.NOT_CONNECTED))!!.summary).isEqualTo("Not connected")
+    }
+
+    @Test fun `the button never shows a signal figure`() {
+        for (s in listOf(linked(), linked().copy(wifiStatus = WifiStatus.SCANNING), r2().copy(cellDbm = -70), r2().copy(wifiDbm = -40))) {
+            assertThat(connectivityOf(s)!!.summary).doesNotContainMatch("[0-9]")
+        }
+    }
+
+    @Test fun `connectivity changes nothing else on any screen`() {
+        fun rest(state: VehicleViewState) = state.copy(connectivity = null)
+        assertThat(rest(reduce(fresh(linked())))).isEqualTo(reduce(fresh(r2())))
+        assertThat(rest(reduce(fresh(linked(r2Comfort()))))).isEqualTo(reduce(fresh(r2Comfort())))
+        // Stale vehicle data keeps the last links on the screen, under the same warning as everything else.
+        val stale = reduce(fresh(linked().copy(health = VehicleHealth.STALE)))
+        assertThat(stale.connectivity).isEqualTo(reduce(fresh(linked())).connectivity)
+        assertThat(stale.status).isEqualTo(StatusLine("Vehicle data stale", warning = true))
+    }
+
     @Test fun `the software version is a details row only when reported`() {
         assertThat(reduce(fresh(r2().copy(softwareVersion = "2026.46.0"))).details).contains(DetailRow("Software", "2026.46.0"))
         assertThat(reduce(fresh(r2())).details.map { it.label }).doesNotContain("Software")

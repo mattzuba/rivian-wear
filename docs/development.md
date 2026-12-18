@@ -172,8 +172,9 @@ Using the demo:
   then **Sign in on phone** imitates the phone hand-off with a short delay. No browser opens.
 - Tap the readings at the top of the tile to open Details. All controls are there, along with
   **Settings**.
-- **Settings › Demo scenarios** switches between 40 made-up situations: each vehicle, every
-  battery level the ring must draw, every liftgate and frunk state, and each kind of trouble
+- **Settings › Demo scenarios** switches between 42 made-up situations: each vehicle, every
+  battery level the ring must draw, every liftgate and frunk state, connectivity present,
+  away from Wi-Fi and not reported, and each kind of trouble
   (stale data, Home Assistant offline, sign-in expired, command not confirmed and so on). It
   also switches between a locked and an unlocked watch, and sets how the imitated sign-in ends.
 - Demo commands take effect after a realistic delay, so "Starting climate…" and "Locking…"

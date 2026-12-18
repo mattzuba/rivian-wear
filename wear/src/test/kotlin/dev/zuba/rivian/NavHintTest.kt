@@ -19,6 +19,9 @@ class NavHintTest {
         assertThat(NavHint.parse("confirm", "unlock")).isEqualTo(NavHint.Details)
         assertThat(NavHint.parse("confirm", "frunk_close")).isEqualTo(NavHint.Details)
         assertThat(NavHint.parse("../../etc", "LOCK")).isEqualTo(NavHint.Details)
+        // Screens that exist only inside the app cannot be named from outside it.
+        assertThat(NavHint.parse("connectivity", null)).isEqualTo(NavHint.Details)
+        assertThat(NavHint.parse("settings", null)).isEqualTo(NavHint.Details)
     }
 
     @Test fun `a hint can name a control but never an action`() {

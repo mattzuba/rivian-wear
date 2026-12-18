@@ -27,7 +27,8 @@ start or stop climate and lock or unlock. The time of the last update from Home 
 it to update again.
 
 **Details**, opened by tapping the charge/range estimates, adds cabin temperature, charge limit, what is
-open, the vehicle's software version, and the rest of the controls.
+open, the vehicle's software version, and the rest of the controls. From there, **Connectivity**
+shows the vehicle's Wi-Fi and cellular links and how strong they are, if you enable those sensors in Home Assistant.
 
 | Control | Where | Asks first |
 | --- | --- | --- |

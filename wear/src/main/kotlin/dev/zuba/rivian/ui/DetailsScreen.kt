@@ -32,6 +32,7 @@ import dev.zuba.rivian.R
 import dev.zuba.rivian.domain.CommandStatus
 import dev.zuba.rivian.domain.ControlId
 import dev.zuba.rivian.domain.ControlUi
+import dev.zuba.rivian.domain.DetailRow
 import dev.zuba.rivian.domain.Press
 import dev.zuba.rivian.tile.drawable
 
@@ -42,6 +43,7 @@ fun DetailsScreen(
     onConfirm: (ControlId) -> Unit,
     onSetup: () -> Unit,
     onSettings: () -> Unit,
+    onConnectivity: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val working by viewModel.working.collectAsStateWithLifecycle()
@@ -107,39 +109,9 @@ fun DetailsScreen(
                     item(key = "note") { Text(note, color = Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
                 }
                 items(state.details.size, key = { "detail-" + state.details[it].label }) { index ->
-                    val row = state.details[index]
-                    Row(modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-                        Text(row.label, color = Secondary, style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.width(8.dp))
-                        // The value takes what the label leaves and stays against the right edge,
-                        // so one too long for the line wraps there instead of touching the label.
-                        Text(
-                            text = row.value,
-                            textAlign = TextAlign.End,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    DetailLine(state.details[index])
                 }
-                item(key = "last-read") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_refresh),
-                            contentDescription = null,
-                            tint = if (state.lastReadWarning) Amber else Dim,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = state.lastReadText,
-                            color = if (state.lastReadWarning) Amber else Dim,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.semantics {
-                                contentDescription = "Last read from Home Assistant ${state.lastReadText}"
-                            },
-                        )
-                    }
-                }
+                item(key = "last-read") { LastReadRow(state.lastReadText, state.lastReadWarning) }
                 item(key = "refresh") {
                     FilledTonalButton(
                         onClick = { viewModel.clearMessage(); viewModel.refresh() },
@@ -149,10 +121,58 @@ fun DetailsScreen(
                     )
                 }
             }
+            // Shown only when the Home Assistant package reports something about the vehicle's links.
+            state.connectivity?.let { connectivity ->
+                item(key = "connectivity") {
+                    FilledTonalButton(
+                        onClick = onConnectivity,
+                        modifier = Modifier.fillMaxWidth(),
+                        secondaryLabel = { Text(connectivity.summary) },
+                        label = { Text("Connectivity") },
+                    )
+                }
+            }
             item(key = "settings") {
                 FilledTonalButton(onClick = onSettings, modifier = Modifier.fillMaxWidth(), label = { Text("Settings") })
             }
         }
+    }
+}
+
+/** A label and its value on one line. */
+@Composable
+internal fun DetailLine(row: DetailRow) {
+    Row(modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        Text(row.label, color = Secondary, style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.width(8.dp))
+        // The value takes what the label leaves and stays against the right edge,
+        // so one too long for the line wraps there instead of touching the label.
+        Text(
+            text = row.value,
+            textAlign = TextAlign.End,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** When Home Assistant was last read, amber when that is too long ago or the last try failed. */
+@Composable
+internal fun LastReadRow(text: String, warning: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            painter = painterResource(R.drawable.ic_refresh),
+            contentDescription = null,
+            tint = if (warning) Amber else Dim,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = text,
+            color = if (warning) Amber else Dim,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.semantics { contentDescription = "Last read from Home Assistant $text" },
+        )
     }
 }
 
