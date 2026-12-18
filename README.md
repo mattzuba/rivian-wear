@@ -23,10 +23,10 @@ with climate and lock controls one tap away. It reads everything from your own
 
 **The tile** is one full screen: a ring for the battery's state of charge, the percentage and
 range, whether the vehicle is locked, and the charging speed while charging. Two buttons
-start or stop climate and lock or unlock. The time of the last reading is at the bottom; tap
-it to read again.
+start or stop climate and lock or unlock. The time of the last update from Home Assistant is at the bottom; tap
+it to update again.
 
-**Details**, opened by tapping the readings, adds cabin temperature, charge limit, what is
+**Details**, opened by tapping the charge/range estimates, adds cabin temperature, charge limit, what is
 open, the vehicle's software version, and the rest of the controls.
 
 | Control | Where | Asks first |
@@ -103,15 +103,15 @@ is checked.
 
 - The ring is the battery's real state of charge, clockwise from the top. 80% is four fifths
   of the circle whatever the charge limit is.
-- A button shows the state Home Assistant last reported. It changes when a later reading
+- A button shows the state Home Assistant last reported. It changes when a later update
   shows the new state, not when you tap.
 - After a tap the tile shows the action in progress ("Locking…"), then the result. A
   sleeping vehicle takes longer, because it has to wake first.
 - "Not confirmed • Check status" means the request went out and the result was not seen in
   time. Nothing is sent again; tap the time at the bottom to read once more.
-- A warning in amber means the reading cannot be trusted right now: Home Assistant could not
+- A warning in amber means the update/status cannot be trusted right now: Home Assistant could not
   be reached, the vehicle has not reported lately, or the sign-in has ended. The last values
-  stay on screen and the controls are unavailable until a good reading arrives.
+  stay on screen and the controls are unavailable until a good update arrives.
 
 <p align="center">
   <img src="docs/images/tile-offline.png" width="190" alt="Tile with an amber warning: HA offline">
@@ -131,16 +131,15 @@ for stepping back from any stage, from turning off one action to removing everyt
 
 ## Status and limits
 
-- Reading, and every control an R2 has, have been used on one R2 with one Pixel Watch and
-  one Home Assistant. Nothing has run on an R1T or R1S, on another watch, or on a charging
-  vehicle.
+- Updates, and every built control an R2 has, have been used on one R2 with one Pixel Watch and
+  one Home Assistant. Nothing has run on an R1T or R1S, or on another watch.
   [docs/compatibility.md](docs/compatibility.md) keeps the record.
 - It depends on a community integration that can change or stop working.
 - It is English only, and the icons are simple.
-- There is no phone app, and the first sign-in needs the paired phone.
+- There is no phone app, the first sign-in needs the paired phone to sign in to Home Assistant though.
 
 Found a problem? [Open an issue](../../issues). Please never include a token, your Home
-Assistant address, a VIN, or your entity IDs. None of them is needed to describe a problem.
+Assistant address, a full VIN, or your entity IDs. None of them is needed to describe a problem.
 
 ## Building from source
 
@@ -151,3 +150,9 @@ runs in an emulator with made-up data and needs no vehicle or Home Assistant.
 
 [MIT](LICENSE). "Rivian" and "Pixel Watch" are trademarks of their owners and are used here
 only to say what the app works with.
+
+## AI assistance
+
+This project was co-developed with the assistance of [Claude Code](https://claude.com/claude-code).
+Code is reviewed before it is accepted. Any contribution authored with the assistance of AI is
+the full responsibility of its author.

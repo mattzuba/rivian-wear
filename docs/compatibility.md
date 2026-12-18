@@ -22,7 +22,7 @@ The app accepts Wear OS 4 and later. Nothing older than the versions above has b
 
 | Vehicle | Generation | App, with made-up readings | Package templates | On a vehicle |
 | --- | --- | --- | --- | --- |
-| R2 | — | Mock | Rendered correctly by Home Assistant 2026.12.2 with integration 2.1.0, with the car parked, locked and unplugged | Read on a watch. Each state the actions below change was seen to follow the car within about 5 seconds. Charging values have not been seen on a charging car. |
+| R2 | — | Mock | Rendered correctly by Home Assistant 2026.12.2 with integration 2.1.0, with the car parked and locked, both unplugged and charging | Read on a watch, parked and while charging. Each state the actions below change was seen to follow the car within about 5 seconds. |
 | R1S | before 2025 | Mock | Not rendered | Not tried |
 | R1S | 2025 and later | Mock | Not rendered | Not tried |
 | R1T | before 2025 | Mock | Simulated offline (tailgate) | Not tried |
@@ -80,8 +80,8 @@ These rest on automated tests only, or on nothing:
 - Disconnect and a revoked sign-in against a real Home Assistant.
 - Removing the package from Home Assistant by the setup guide's undo steps.
 - A second Home Assistant.
-- Any R1T or R1S, a second vehicle in one Home Assistant, and a vehicle that is charging or
-  has stopped reporting.
+- Any R1T or R1S, a second vehicle in one Home Assistant, and a vehicle that has stopped
+  reporting.
 - Other watches, phones and companion apps.
 
 ## Tried it on something else?
