@@ -114,6 +114,8 @@ is checked.
 - A warning in amber means the update/status cannot be trusted right now: Home Assistant could not
   be reached, the vehicle has not reported lately, or the sign-in has ended. The last values
   stay on screen and the controls are unavailable until a good update arrives.
+- The ring and a running control are drawn in one accent color. **Settings → Accent color**
+  offers twelve, named after Rivian paints. Warnings stay amber whichever you pick.
 
 <p align="center">
   <img src="docs/images/tile-offline.png" width="190" alt="Tile with an amber warning: HA offline">
@@ -126,7 +128,7 @@ and [after a tap](docs/home-assistant-setup.md#what-the-watch-says-after-a-tap).
 ## Removing access and rolling back
 
 **Settings → Disconnect** on the watch revokes its sign-in in Home Assistant and erases what
-the watch stored. If the watch is lost, delete its sign-in from your Home Assistant profile
+the watch stored about your server and vehicle. If the watch is lost, delete its sign-in from your Home Assistant profile
 and empty the list of allowed actions.
 [docs/watch-setup.md](docs/watch-setup.md#5-removing-the-watchs-access) has both, and a table
 for stepping back from any stage, from turning off one action to removing everything.

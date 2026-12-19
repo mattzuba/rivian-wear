@@ -57,7 +57,7 @@ fun DemoScreen(backend: DemoBackend, container: AppContainer) {
             }
 
             DemoScenarios.all.groupBy { it.group }.forEach { (group, scenarios) ->
-                item { Text(group, color = Color(0xFFFFB300), style = MaterialTheme.typography.labelMedium) }
+                item { Text(group, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
                 items(scenarios.size) { index ->
                     val scenario = scenarios[index]
                     val selected = scenario.id == settings.scenarioId
@@ -78,7 +78,7 @@ fun DemoScreen(backend: DemoBackend, container: AppContainer) {
                 }
             }
 
-            item { Text("Simulate", color = Color(0xFFFFB300), style = MaterialTheme.typography.labelMedium) }
+            item { Text("Simulate", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
             item {
                 FilledTonalButton(
                     onClick = { change { backend.closeFrunkByHand() } },

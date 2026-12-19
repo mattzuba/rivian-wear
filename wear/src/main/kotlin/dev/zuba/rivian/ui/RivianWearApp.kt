@@ -3,7 +3,10 @@ package dev.zuba.rivian.ui
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
@@ -18,8 +21,8 @@ import dev.zuba.rivian.NavHint
 import dev.zuba.rivian.domain.ControlId
 import dev.zuba.rivian.domain.SetupState
 
+/** Warnings, errors and notices. Not the accent: it stays amber whatever accent is chosen. */
 internal val Amber = Color(0xFFFFB300)
-internal val OnAmber = Color(0xFF1A1300)
 internal val Secondary = Color(0xFFD0CEC6)
 internal val Dim = Color(0xFF8A8983)
 
@@ -29,6 +32,7 @@ private object Routes {
     const val SETTINGS = "settings"
     const val EXTRA = "extra"
     const val CONNECTIVITY = "connectivity"
+    const val ACCENT = "accent"
     const val CONFIRM = "confirm/{control}?fromTile={fromTile}"
     fun confirm(control: ControlId, fromTile: Boolean = false) = "confirm/${control.name}?fromTile=$fromTile"
 }
@@ -39,6 +43,9 @@ fun RivianWearApp(container: AppContainer, request: NavRequest) {
     val viewModel: MainViewModel = viewModel { MainViewModel(container) }
 
     val activity = LocalActivity.current
+    // Start from the accent the process already read, so the first frame is not drawn in the default.
+    val knownAccent = remember { container.accent.value }
+    val accent by container.accents.accent.collectAsStateWithLifecycle(initialValue = knownAccent)
 
     // Navigation hints only ever move between screens.
     LaunchedEffect(request) {
@@ -60,8 +67,8 @@ fun RivianWearApp(container: AppContainer, request: NavRequest) {
 
     MaterialTheme(
         colorScheme = MaterialTheme.colorScheme.copy(
-            primary = Amber,
-            onPrimary = OnAmber,
+            primary = Color(accent.argb),
+            onPrimary = Color(accent.onArgb),
             background = Color.Black,
             onBackground = Color.White,
         ),
@@ -106,11 +113,15 @@ fun RivianWearApp(container: AppContainer, request: NavRequest) {
                     SettingsScreen(
                         container = container,
                         viewModel = viewModel,
+                        accent = accent,
                         extraLabel = Flavor.EXTRA_SETTINGS_LABEL,
                         onSetup = { navController.navigate(Routes.SETUP) },
                         onExtra = { navController.navigate(Routes.EXTRA) },
+                        onAccent = { navController.navigate(Routes.ACCENT) },
                     )
                 }
+                // Reached only from Settings. It changes a color and nothing else.
+                composable(Routes.ACCENT) { AccentScreen(container.accents) }
                 composable(Routes.EXTRA) { Flavor.ExtraSettingsScreen(container) }
             }
         }

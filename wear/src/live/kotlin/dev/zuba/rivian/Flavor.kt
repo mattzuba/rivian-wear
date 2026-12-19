@@ -2,6 +2,7 @@ package dev.zuba.rivian
 
 import android.app.Application
 import androidx.compose.runtime.Composable
+import dev.zuba.rivian.data.DataStoreAccentStore
 import dev.zuba.rivian.data.DataStoreTapTokenStore
 import dev.zuba.rivian.data.KeyguardDeviceSecurity
 import dev.zuba.rivian.data.ha.DataStoreSessionStore
@@ -71,6 +72,7 @@ object Flavor {
             commands = backend,
             observations = SessionObservationStore(store),
             keeper = WorkManagerObservationKeeper(app),
+            accents = DataStoreAccentStore(app),
         )
         sync.verifyInstalled()
         scope.launch { sync.reconcile() }

@@ -17,9 +17,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
 import dev.zuba.rivian.demo.DemoBackend
+import dev.zuba.rivian.domain.Accent
 import dev.zuba.rivian.domain.ControlId
 import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.ui.MainActivity
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -75,6 +77,8 @@ class MainActivityNavigationTest {
             intent("details", "LOCK", "command" to "lock", "action" to "unlock", "confirmed" to "true"),
             intent("frunk_close"),
             intent("connectivity"),
+            intent("accent"),
+            intent("settings"),
         )
 
         for (first in intents) {
@@ -223,6 +227,53 @@ class MainActivityNavigationTest {
             compose.onNodeWithText("Link speed").assertDoesNotExist()
         }
         assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    private fun storedAccent(): Accent = runBlocking { context.container.accents.accent.first() }
+
+    @Test fun `the accent is chosen in settings, kept, and choosing it sends nothing`() {
+        runBlocking { backend.selectScenario("r2_unlocked") }
+        try {
+            ActivityScenario.launch<MainActivity>(intent("details")).use { scenario ->
+                waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+                scrollTo("Settings")
+                compose.onNodeWithText("Settings").performClick()
+                waitFor("settings") { compose.onAllNodesWithText("Server").fetchSemanticsNodes().isNotEmpty() }
+                scrollTo("Accent color")
+                // The row names the current choice.
+                compose.onNodeWithText("Compass Yellow").assertExists()
+                compose.onNodeWithText("Accent color").performClick()
+
+                waitFor("the accent list") { compose.onAllNodesWithText("Red Canyon").fetchSemanticsNodes().isNotEmpty() }
+                scrollTo("Rivian Blue")
+                compose.onNodeWithText("Rivian Blue").performClick()
+                waitFor("the choice to be stored") { storedAccent() == Accent.RIVIAN_BLUE }
+
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                waitFor("settings to return") { compose.onAllNodesWithText("Accent color").fetchSemanticsNodes().isNotEmpty() }
+                waitFor("the row to name the new choice") { compose.onAllNodesWithText("Rivian Blue").fetchSemanticsNodes().isNotEmpty() }
+
+                // Still chosen after the activity is rebuilt.
+                scenario.recreate()
+                settle()
+                assertThat(storedAccent()).isEqualTo(Accent.RIVIAN_BLUE)
+            }
+            // Lock is one tap away in this scenario; picking a color went nowhere near it.
+            assertThat(backend.sentCommands.value).isEmpty()
+        } finally {
+            runBlocking { context.container.accents.set(Accent.DEFAULT) }
+        }
+    }
+
+    @Test fun `an intent from outside cannot open the accent list`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("accent")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Accent color").assertDoesNotExist()
+            compose.onNodeWithText("Red Canyon").assertDoesNotExist()
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+        assertThat(storedAccent()).isEqualTo(Accent.DEFAULT)
     }
 
     @Test fun `after returning to the tile, opening the app again shows details, not the old confirmation`() {

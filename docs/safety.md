@@ -98,6 +98,9 @@ a key held by the watch's secure hardware keystore. None of it is included in ba
 device transfers. **Settings → Disconnect** erases all of it, even offline, and tells you
 whether Home Assistant confirmed that the sign-in was revoked.
 
+The accent color you chose is stored too, as the color's name. It says nothing about your
+server or vehicle, and Disconnect leaves it in place.
+
 If the app is stopped in the middle of a command, the only thing kept is the action's name
 and the time, so the next start can finish reading the result. It is not something that can
 be sent.

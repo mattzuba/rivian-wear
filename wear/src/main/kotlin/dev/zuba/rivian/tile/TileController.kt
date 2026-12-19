@@ -3,6 +3,8 @@ package dev.zuba.rivian.tile
 import java.time.Duration
 import dev.zuba.rivian.data.TapGrant
 import dev.zuba.rivian.data.TapTokenStore
+import dev.zuba.rivian.domain.Accent
+import dev.zuba.rivian.domain.AccentStore
 import dev.zuba.rivian.domain.CommandCoordinator
 import dev.zuba.rivian.domain.ControlId
 import dev.zuba.rivian.domain.DeviceSecurity
@@ -13,6 +15,7 @@ import dev.zuba.rivian.domain.VehicleRepository
 import dev.zuba.rivian.domain.VehicleViewState
 import dev.zuba.rivian.domain.ViewStateReducer
 import java.time.Clock
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Everything the tile layout needs for one request. */
@@ -23,6 +26,8 @@ data class TileModel(
     /** Clickable IDs for controls that are safe to send with one tap. Absent means "open the app instead". */
     val actionIds: Map<ControlId, String>,
     val refreshId: String,
+    /** Appearance only. It is read after every decision above has been made and changes none of them. */
+    val accent: Accent,
 )
 
 /**
@@ -41,6 +46,7 @@ class TileController(
     private val security: DeviceSecurity,
     private val tokens: TapTokenStore,
     private val clock: Clock,
+    private val accents: AccentStore,
     private val timeFormatter: () -> ReadTimeFormatter,
 ) {
     suspend fun onRequest(lastClickableId: String?): TileModel {
@@ -74,7 +80,7 @@ class TileController(
         // Every earlier ID stops working here, so an old layout can never act on new state.
         tokens.replaceAll(grants)
 
-        return TileModel(state, staleState, actionIds, REFRESH_PREFIX + refreshToken)
+        return TileModel(state, staleState, actionIds, REFRESH_PREFIX + refreshToken, accents.accent.first())
     }
 
     private suspend fun handleClick(id: String) {

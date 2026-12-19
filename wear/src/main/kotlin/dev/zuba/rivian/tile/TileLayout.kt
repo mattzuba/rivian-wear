@@ -37,6 +37,7 @@ import androidx.wear.protolayout.types.argb
 import androidx.wear.protolayout.types.layoutString
 import dev.zuba.rivian.NavHint
 import dev.zuba.rivian.R
+import dev.zuba.rivian.domain.Accent
 import dev.zuba.rivian.domain.ControlIcon
 import dev.zuba.rivian.domain.ControlId
 import dev.zuba.rivian.domain.ControlUi
@@ -44,19 +45,24 @@ import dev.zuba.rivian.domain.Press
 import dev.zuba.rivian.domain.VehicleViewState
 import dev.zuba.rivian.domain.ringSweepDegrees
 
-/** Black background, white text, one amber accent. */
+/**
+ * Black background and white text. The one accent is the user's choice and arrives as an
+ * [Accent]; warnings are always amber, so they read as warnings beside any accent.
+ */
 internal object TileColors {
-    const val AMBER = 0xFFFFB300L
+    const val WARNING = 0xFFFFB300L
     const val WHITE = 0xFFFFFFFFL
     const val SECONDARY = 0xFFD0CEC6L
     const val DIM = 0xFF8A8983L
     const val TRACK = 0xFF3A3A38L
     const val BUTTON = 0xFF2E2E2CL
     const val BUTTON_INACTIVE = 0xFF1A1A19L
-    const val ON_AMBER = 0xFF1A1300L
 }
 
 private val Float.dp: DpProp get() = DimensionBuilders.dp(this)
+
+internal val Accent.color get() = argb.argb
+internal val Accent.onColor get() = onArgb.argb
 
 internal const val RING_THICKNESS_DP = 5f
 internal const val RING_INSET_DP = 2f
@@ -90,16 +96,20 @@ internal fun ControlIcon.drawable(): Int = when (this) {
  * @param actionIds one-use click IDs for single-tap controls
  * @param refreshId one-use click ID for the footer refresh, or null to leave the footer inert
  * @param activity the app's only exported activity, opened with a navigation hint
+ * @param accent the color of the ring, of a running control and of the setup button
  */
 fun MaterialScope.rivianTileLayout(
     state: VehicleViewState,
     actionIds: Map<ControlId, String>,
     refreshId: String?,
     activity: ComponentName,
+    accent: Accent,
 ): LayoutElement {
-    val content = if (state.needsSetup) setupContent(state, activity) else vehicleContent(state, actionIds, refreshId, activity)
+    val content =
+        if (state.needsSetup) setupContent(state, activity, accent)
+        else vehicleContent(state, actionIds, refreshId, activity, accent)
     return box(
-        batteryRing(state.ringFraction),
+        batteryRing(state.ringFraction, accent),
         content,
         width = expand(),
         height = expand(),
@@ -114,7 +124,7 @@ fun MaterialScope.rivianTileLayout(
  * the circle with no seam, 0% shows only the track, and unknown shows only the track too
  * (the headline says "—", so unknown is never mistaken for empty).
  */
-private fun batteryRing(fraction: Float?): LayoutElement {
+private fun batteryRing(fraction: Float?, accent: Accent): LayoutElement {
     fun arc(sweepDegrees: Float, color: Long): Arc =
         Arc.Builder()
             .setAnchorAngle(DegreesProp.Builder(0f).build())
@@ -133,7 +143,7 @@ private fun batteryRing(fraction: Float?): LayoutElement {
     val sweep = ringSweepDegrees(fraction)
     val layers = buildList {
         add(arc(360f, TileColors.TRACK))
-        if (sweep != null && sweep > 0f) add(arc(sweep, TileColors.AMBER))
+        if (sweep != null && sweep > 0f) add(arc(sweep, accent.argb))
     }
     return box(
         *layers.toTypedArray(),
@@ -148,6 +158,7 @@ private fun MaterialScope.vehicleContent(
     actionIds: Map<ControlId, String>,
     refreshId: String?,
     activity: ComponentName,
+    accent: Accent,
 ): LayoutElement {
     val largeScreen = deviceConfiguration.screenWidthDp >= 225
     val largeFont = deviceConfiguration.fontScale > 1.1f
@@ -169,7 +180,7 @@ private fun MaterialScope.vehicleContent(
         modifier = LayoutModifier.contentDescription(state.contentDescription),
     )
 
-    val statusColor = (if (state.status.warning) TileColors.AMBER else TileColors.SECONDARY).argb
+    val statusColor = (if (state.status.warning) TileColors.WARNING else TileColors.SECONDARY).argb
     val statusStyle = if (largeFont) Typography.BODY_EXTRA_SMALL else Typography.BODY_SMALL
     fun statusText(value: String) = text(text = value.layoutString, typography = statusStyle, color = statusColor, maxLines = 1)
 
@@ -181,7 +192,7 @@ private fun MaterialScope.vehicleContent(
         if (state.status.warning) {
             // A warning is marked with an icon as well as color.
             row(
-                tileIcon(R.drawable.ic_warning, 14f, TileColors.AMBER),
+                tileIcon(R.drawable.ic_warning, 14f, TileColors.WARNING),
                 spacer(width = 4f.dp),
                 statusText(parts[0]),
                 verticalAlignment = LayoutElementBuilders.VERTICAL_ALIGN_CENTER,
@@ -220,7 +231,7 @@ private fun MaterialScope.vehicleContent(
     val buttons = state.tileControls.flatMapIndexed { index, control ->
         listOfNotNull(
             if (index > 0) spacer(width = (if (largeScreen) 14f else 10f).dp) else null,
-            controlButton(control, actionIds[control.id], activity),
+            controlButton(control, actionIds[control.id], activity, accent),
         )
     }
     val controlsRow: LayoutElement? =
@@ -240,7 +251,7 @@ private fun MaterialScope.vehicleContent(
 }
 
 /** One fixed-position, 48 dp control. The icon is the observed state; the action is in the spoken label. */
-private fun MaterialScope.controlButton(control: ControlUi, actionId: String?, activity: ComponentName): LayoutElement {
+private fun MaterialScope.controlButton(control: ControlUi, actionId: String?, activity: ComponentName, accent: Accent): LayoutElement {
     val press = control.press
     val onClick: Clickable = when {
         // In progress: taps never send. They open the details screen, which only reads.
@@ -251,10 +262,9 @@ private fun MaterialScope.controlButton(control: ControlUi, actionId: String?, a
         else -> clickable(action = launch(activity, NavHint.DEST_DETAILS), id = "status-${control.id.name}")
     }
     val actionable = !control.busy && press !is Press.None
-    val accent = control.active
     val colors = when {
-        control.busy -> ButtonColors(containerColor = TileColors.BUTTON_INACTIVE.argb, iconColor = TileColors.AMBER.argb)
-        accent -> ButtonColors(containerColor = TileColors.AMBER.argb, iconColor = TileColors.ON_AMBER.argb)
+        control.busy -> ButtonColors(containerColor = TileColors.BUTTON_INACTIVE.argb, iconColor = accent.color)
+        control.active -> ButtonColors(containerColor = accent.color, iconColor = accent.onColor)
         actionable -> ButtonColors(containerColor = TileColors.BUTTON.argb, iconColor = TileColors.WHITE.argb)
         else -> ButtonColors(containerColor = TileColors.BUTTON_INACTIVE.argb, iconColor = TileColors.DIM.argb)
     }
@@ -270,7 +280,7 @@ private fun MaterialScope.controlButton(control: ControlUi, actionId: String?, a
 
 /** Refresh icon plus the time of the last successful read. Tapping it performs one read. */
 private fun MaterialScope.footer(state: VehicleViewState, refreshId: String?): LayoutElement {
-    val color = if (state.lastReadWarning) TileColors.AMBER else TileColors.DIM
+    val color = if (state.lastReadWarning) TileColors.WARNING else TileColors.DIM
     val content = row(
         tileIcon(R.drawable.ic_refresh, 14f, color),
         spacer(width = 4f.dp),
@@ -300,14 +310,14 @@ private fun MaterialScope.footer(state: VehicleViewState, refreshId: String?): L
     )
 }
 
-private fun MaterialScope.setupContent(state: VehicleViewState, activity: ComponentName): LayoutElement {
+private fun MaterialScope.setupContent(state: VehicleViewState, activity: ComponentName, accent: Accent): LayoutElement {
     val openSetup = clickable(action = launch(activity, NavHint.DEST_SETUP), id = "setup")
     val button = box(
-        text(text = "Set up".layoutString, typography = Typography.LABEL_LARGE, color = TileColors.ON_AMBER.argb, maxLines = 1),
+        text(text = "Set up".layoutString, typography = Typography.LABEL_LARGE, color = accent.onColor, maxLines = 1),
         height = TAP_TARGET_DP.dp,
         modifier = LayoutModifier
             .clickable(openSetup)
-            .background(TileColors.AMBER.argb)
+            .background(accent.color)
             .clip(TAP_TARGET_DP / 2)
             .padding(horizontal = 24f, vertical = 0f)
             .contentDescription(state.contentDescription),

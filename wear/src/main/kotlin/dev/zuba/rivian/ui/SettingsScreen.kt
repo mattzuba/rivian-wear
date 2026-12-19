@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
@@ -20,18 +21,21 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
-import dev.zuba.rivian.domain.DisconnectResult
 import dev.zuba.rivian.AppContainer
+import dev.zuba.rivian.domain.Accent
+import dev.zuba.rivian.domain.DisconnectResult
 import kotlinx.coroutines.launch
 
-/** Server, sign-in, a read-only connection test, and disconnect. */
+/** Server, sign-in, a read-only connection test, disconnect, and the accent color. */
 @Composable
 fun SettingsScreen(
     container: AppContainer,
     viewModel: MainViewModel,
+    accent: Accent,
     extraLabel: String?,
     onSetup: () -> Unit,
     onExtra: () -> Unit,
+    onAccent: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val working by viewModel.working.collectAsStateWithLifecycle()
@@ -146,6 +150,15 @@ fun SettingsScreen(
             }
             notice?.let { text ->
                 item { Text(text, color = Amber, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center) }
+            }
+            item {
+                FilledTonalButton(
+                    onClick = onAccent,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = { AccentSwatch(Color(accent.argb)) },
+                    secondaryLabel = { Text(accent.label) },
+                    label = { Text("Accent color") },
+                )
             }
             if (extraLabel != null) {
                 item { FilledTonalButton(onClick = onExtra, modifier = Modifier.fillMaxWidth(), label = { Text(extraLabel) }) }

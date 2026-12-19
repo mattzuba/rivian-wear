@@ -13,6 +13,7 @@ import androidx.wear.tiles.EventBuilders.TileRemoveEvent
 import androidx.wear.tiles.Material3TileService
 import androidx.wear.tiles.RequestBuilders.TileRequest
 import androidx.wear.tiles.TileBuilders.Tile
+import dev.zuba.rivian.domain.Accent
 import dev.zuba.rivian.container
 import dev.zuba.rivian.ui.MainActivity
 import java.time.Instant
@@ -22,11 +23,13 @@ import java.time.Instant
  * request means and [rivianTileLayout] draws the result.
  */
 class RivianTileService : Material3TileService(
-    // A fixed palette: black, white and one amber accent, regardless of the watch's system theme.
+    // Black, white and one accent, regardless of the watch's system theme. The service is built
+    // before the stored accent can be read, so the scheme carries the default; the layout names
+    // every color it draws and takes the chosen accent from the model.
     allowDynamicTheme = false,
     defaultColorScheme = ColorScheme(
-        primary = TileColors.AMBER.argb,
-        onPrimary = TileColors.ON_AMBER.argb,
+        primary = Accent.DEFAULT.color,
+        onPrimary = Accent.DEFAULT.onColor,
         background = 0xFF000000L.argb,
         onBackground = TileColors.WHITE.argb,
         onSurface = TileColors.WHITE.argb,
@@ -57,7 +60,7 @@ internal fun MaterialScope.buildTile(model: TileModel, now: Instant, activity: C
     if (staleAt != null && staleState != null && staleAt.isAfter(now)) {
         timeline.addTimelineEntry(
             TimelineEntry.Builder()
-                .setLayout(Layout.fromLayoutElement(rivianTileLayout(model.state, model.actionIds, model.refreshId, activity)))
+                .setLayout(Layout.fromLayoutElement(rivianTileLayout(model.state, model.actionIds, model.refreshId, activity, model.accent)))
                 .setValidity(
                     TimeInterval.Builder()
                         .setStartMillis(now.toEpochMilli())
@@ -70,13 +73,13 @@ internal fun MaterialScope.buildTile(model: TileModel, now: Instant, activity: C
         // offers no single-tap actions, so it carries no action IDs.
         timeline.addTimelineEntry(
             TimelineEntry.Builder()
-                .setLayout(Layout.fromLayoutElement(rivianTileLayout(staleState, emptyMap(), model.refreshId, activity)))
+                .setLayout(Layout.fromLayoutElement(rivianTileLayout(staleState, emptyMap(), model.refreshId, activity, model.accent)))
                 .build()
         )
     } else {
         timeline.addTimelineEntry(
             TimelineEntry.Builder()
-                .setLayout(Layout.fromLayoutElement(rivianTileLayout(model.state, model.actionIds, model.refreshId, activity)))
+                .setLayout(Layout.fromLayoutElement(rivianTileLayout(model.state, model.actionIds, model.refreshId, activity, model.accent)))
                 .build()
         )
     }

@@ -99,6 +99,27 @@ If the tile shows a message instead of your vehicle, see
 Controls additionally need a screen lock on the watch (a PIN or pattern). Without one the
 tile and Details still show everything, and every control is status only.
 
+### Accent color
+
+The battery ring, a control that is running and the app's main buttons share one accent
+color. To change it, open the app, scroll to **Settings**, then **Accent color**, and pick
+one. The tile redraws in it right away.
+
+| | |
+| --- | --- |
+| Warm | Compass Yellow (the default), California Dune, Red Canyon |
+| Green | Launch Green, Forest Green |
+| Blue and purple | Catalina Cove, Rivian Blue, Storm Blue, Borealis |
+| Neutral | Limestone, Esker Silver, Glacier White |
+
+The names are Rivian's paints. The colors are screen approximations of them, not official
+values, and the darker paints are lightened so they stay readable on a black watch face.
+Paints that are close to black, such as Midnight and El Cap Granite, are left out for the
+same reason.
+
+Warnings are always amber, whichever accent is chosen. The choice is kept through updates,
+Disconnect and a change of server; uninstalling the app resets it.
+
 ## 5. Removing the watch's access
 
 **The normal way: Settings → Disconnect** on the watch. It asks HA to revoke the sign-in,

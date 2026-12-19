@@ -28,6 +28,7 @@ import dev.zuba.rivian.demo.DemoBackend
 import dev.zuba.rivian.demo.DemoScenarios
 import dev.zuba.rivian.demo.DemoSettings
 import dev.zuba.rivian.demo.InMemoryDemoSettingsStore
+import dev.zuba.rivian.domain.Accent
 import dev.zuba.rivian.domain.CommandStatus
 import dev.zuba.rivian.domain.Press
 import dev.zuba.rivian.domain.VehicleAction
@@ -84,7 +85,7 @@ class TileRenderTest {
      * Renders one state on a round screen of [sizeDp] inside a real (simulated) window, so
      * that rounded clipping is drawn the way a device draws it.
      */
-    private fun render(state: VehicleViewState, sizeDp: Int, fontScale: Float = 1f): Rendered {
+    private fun render(state: VehicleViewState, sizeDp: Int, fontScale: Float = 1f, accent: Accent = Accent.DEFAULT): Rendered {
         RuntimeEnvironment.setQualifiers("w${sizeDp}dp-h${sizeDp}dp-round-xhdpi")
         RuntimeEnvironment.setFontScale(fontScale)
         val controller = Robolectric.buildActivity(Activity::class.java)
@@ -106,7 +107,7 @@ class TileRenderTest {
         val scope = ProtoLayoutScope()
         val actionIds = state.tileControls.filter { it.press is Press.OneTap }.associate { it.id to "a:preview-${it.id.name}" }
         val root = materialScopeWithResources(activity, scope, device, allowDynamicTheme = false) {
-            rivianTileLayout(state, actionIds, "r:preview", ComponentName(activity, MainActivity::class.java))
+            rivianTileLayout(state, actionIds, "r:preview", ComponentName(activity, MainActivity::class.java), accent)
         }
 
         val parent = FrameLayout(activity)
@@ -198,6 +199,58 @@ class TileRenderTest {
         for (angle in listOf(0.0, 0.5, 359.5, 1.0, 359.0)) {
             assertWithMessage("at $angle°").that(isAmber(ringPixel(rendered, angle))).isTrue()
         }
+    }
+
+    private fun close(pixel: Int, argb: Long, tolerance: Int = 6): Boolean {
+        val want = argb.toInt()
+        return listOf(Color.red(pixel) - Color.red(want), Color.green(pixel) - Color.green(want), Color.blue(pixel) - Color.blue(want))
+            .all { it in -tolerance..tolerance }
+    }
+
+    /** Whether any pixel inside the ring, so not the ring itself, has this color. */
+    private fun insideRingHas(rendered: Rendered, argb: Long): Boolean {
+        val bitmap = rendered.bitmap
+        val center = bitmap.width / 2.0
+        val limit = center - (RING_INSET_DP + RING_THICKNESS_DP + 2) * rendered.density
+        for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
+            if (hypot(x - center, y - center) < limit && close(bitmap.getPixel(x, y), argb)) return true
+        }
+        return false
+    }
+
+    @Test fun `every accent colors the ring and a running control, and a sheet of them is written`() {
+        val tiles = mutableListOf<Pair<String, Bitmap>>()
+        for (accent in Accent.entries) {
+            // Climate running: a full-enough ring and one control filled with the accent.
+            val rendered = render(viewState("r2_climate_on"), 228, accent = accent)
+            assertWithMessage("${accent.label}: ring at 3°").that(close(ringPixel(rendered, 3.0), accent.argb)).isTrue()
+            assertWithMessage("${accent.label}: running control").that(insideRingHas(rendered, accent.argb)).isTrue()
+            if (accent != Accent.DEFAULT) {
+                assertWithMessage("${accent.label}: nothing left in the default accent")
+                    .that(insideRingHas(rendered, Accent.DEFAULT.argb)).isFalse()
+            }
+            tiles += accent.label to rendered.bitmap
+        }
+        save(contactSheet(tiles, columns = 6), "contact-sheet-accents")
+    }
+
+    @Test fun `a warning stays amber under every accent`() {
+        // Amber is the default accent's own color, so the default proves nothing here.
+        for (accent in Accent.entries - Accent.DEFAULT) {
+            val rendered = render(viewState("ha_offline"), 228, accent = accent)
+            assertWithMessage("${accent.label}: warning in amber").that(insideRingHas(rendered, 0xFFFFB300)).isTrue()
+        }
+        // Three of them beside the same tile in the default, for the eye.
+        val tiles = listOf(Accent.DEFAULT, Accent.RIVIAN_BLUE, Accent.RED_CANYON, Accent.GLACIER_WHITE).map {
+            it.label to render(viewState("ha_offline"), 228, accent = it).bitmap
+        }
+        save(contactSheet(tiles, columns = 4), "contact-sheet-accents-warning")
+    }
+
+    @Test fun `the setup button takes the accent`() {
+        val rendered = render(viewState("not_configured"), 228, accent = Accent.CATALINA_COVE)
+        assertThat(insideRingHas(rendered, Accent.CATALINA_COVE.argb)).isTrue()
+        assertThat(insideRingHas(rendered, Accent.DEFAULT.argb)).isFalse()
     }
 
     @Test fun `every scenario renders at two round sizes and previews are written`() {

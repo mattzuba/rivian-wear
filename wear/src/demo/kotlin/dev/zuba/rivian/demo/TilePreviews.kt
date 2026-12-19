@@ -9,6 +9,7 @@ import androidx.wear.protolayout.material3.materialScopeWithResources
 import androidx.wear.tiles.TileBuilders.Tile
 import androidx.wear.tiles.tooling.preview.Preview
 import androidx.wear.tiles.tooling.preview.TilePreviewData
+import dev.zuba.rivian.domain.Accent
 import dev.zuba.rivian.domain.CommandStatus
 import dev.zuba.rivian.domain.Press
 import dev.zuba.rivian.domain.ReadTimeFormatter
@@ -44,7 +45,7 @@ private fun preview(context: Context, scenarioId: String, command: CommandStatus
     return TilePreviewData(onTileResourceRequest = { scope.collectResources() }) { request ->
         val actionIds = state.tileControls.filter { it.press is Press.OneTap }.associate { it.id to "a:preview" }
         val layout = materialScopeWithResources(context, scope, request.deviceConfiguration, allowDynamicTheme = false) {
-            rivianTileLayout(state, actionIds, "r:preview", ComponentName(context, MainActivity::class.java))
+            rivianTileLayout(state, actionIds, "r:preview", ComponentName(context, MainActivity::class.java), Accent.DEFAULT)
         }
         Tile.Builder().setTileTimeline(Timeline.fromLayoutElement(layout)).build()
     }

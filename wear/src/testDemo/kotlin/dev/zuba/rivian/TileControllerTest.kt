@@ -1,13 +1,18 @@
 package dev.zuba.rivian
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.google.common.truth.Truth.assertThat
+import dev.zuba.rivian.data.DataStoreAccentStore
 import dev.zuba.rivian.data.DataStoreTapTokenStore
 import dev.zuba.rivian.data.InMemoryTapTokenStore
 import dev.zuba.rivian.data.TapTokenStore
 import dev.zuba.rivian.demo.DemoBackend
 import dev.zuba.rivian.demo.DemoSettings
 import dev.zuba.rivian.demo.InMemoryDemoSettingsStore
+import dev.zuba.rivian.domain.Accent
+import dev.zuba.rivian.domain.AccentStore
 import dev.zuba.rivian.domain.CommandCoordinator
 import dev.zuba.rivian.domain.CommandStatus
 import dev.zuba.rivian.domain.ControlId
@@ -19,6 +24,7 @@ import dev.zuba.rivian.testing.UTC_FORMATTER
 import dev.zuba.rivian.tile.TileController
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
@@ -31,16 +37,21 @@ class TileControllerTest {
 
     @get:Rule val temp = TemporaryFolder()
 
-    private class Rig(scope: TestScope, scenario: String, val tokens: TapTokenStore = InMemoryTapTokenStore()) {
+    private class Rig(
+        scope: TestScope,
+        scenario: String,
+        val tokens: TapTokenStore = InMemoryTapTokenStore(),
+        val accents: AccentStore = AccentStore.InMemory(),
+    ) {
         val clock = SchedulerClock(scope.testScheduler)
         val backend = DemoBackend(clock, InMemoryDemoSettingsStore(DemoSettings(scenarioId = scenario, server = DemoBackend.DEMO_SERVER)))
         val coordinator = CommandCoordinator(backend, backend, clock, scope.backgroundScope)
-        val tile = TileController(backend, coordinator, backend, tokens, clock) { UTC_FORMATTER }
+        val tile = TileController(backend, coordinator, backend, tokens, clock, accents) { UTC_FORMATTER }
         val sent get() = backend.sentCommands.value
 
         /** A second tile controller over the same stores, as after the tile process is recreated. */
         fun recreated(scope: TestScope): TileController =
-            TileController(backend, CommandCoordinator(backend, backend, clock, scope.backgroundScope), backend, tokens, clock) { UTC_FORMATTER }
+            TileController(backend, CommandCoordinator(backend, backend, clock, scope.backgroundScope), backend, tokens, clock, accents) { UTC_FORMATTER }
     }
 
     @Test fun `swiping to the tile and redrawing it never sends or reads`() = runTest {
@@ -118,6 +129,69 @@ class TileControllerTest {
         val lockId = rig.tile.onRequest(null).actionIds.getValue(ControlId.LOCK)
         rig.recreated(this).onRequest(lockId)
         assertThat(rig.sent).containsExactly(VehicleAction.LOCK)
+    }
+
+    // ---- Accent: appearance only ----
+
+    @Test fun `the tile is drawn in the stored accent, and the default until one is chosen`() = runTest {
+        val rig = Rig(this, "r2_unlocked")
+        assertThat(rig.tile.onRequest(null).accent).isEqualTo(Accent.COMPASS_YELLOW)
+        rig.accents.set(Accent.RIVIAN_BLUE)
+        assertThat(rig.tile.onRequest(null).accent).isEqualTo(Accent.RIVIAN_BLUE)
+    }
+
+    @Test fun `changing the accent sends nothing, reads nothing and changes no decision`() = runTest {
+        val rig = Rig(this, "r2_unlocked")
+        val before = rig.tile.onRequest(null)
+        for (accent in Accent.entries) {
+            rig.accents.set(accent)
+            val model = rig.tile.onRequest(null)
+            assertThat(model.accent).isEqualTo(accent)
+            // The same state and the same one-tap controls, whatever the color.
+            assertThat(model.state).isEqualTo(before.state)
+            assertThat(model.actionIds.keys).isEqualTo(before.actionIds.keys)
+        }
+        assertThat(rig.sent).isEmpty()
+        assertThat(rig.tile.onRequest(null).state.lastReadText).isEqualTo(before.state.lastReadText)
+    }
+
+    @Test fun `an id drawn before the accent changed is revoked by the redraw like any other`() = runTest {
+        val rig = Rig(this, "r2_unlocked")
+        val oldId = rig.tile.onRequest(null).actionIds.getValue(ControlId.LOCK)
+        rig.accents.set(Accent.BOREALIS)
+        rig.tile.onRequest(null)
+        rig.tile.onRequest(oldId)
+        assertThat(rig.sent).isEmpty()
+    }
+
+    @Test fun `the accent survives a new process and an unknown stored value is the default`() = runTest {
+        val file = File(temp.root, "appearance.preferences_pb")
+        val data = PreferenceDataStoreFactory.create(scope = backgroundScope) { file }
+        val store = DataStoreAccentStore(data)
+        val rig = Rig(this, "r2_unlocked", accents = store)
+        assertThat(rig.tile.onRequest(null).accent).isEqualTo(Accent.DEFAULT)
+
+        store.set(Accent.RED_CANYON)
+        // A second store and controller over the same file, as after the process is recreated.
+        assertThat(DataStoreAccentStore(data).accent.first()).isEqualTo(Accent.RED_CANYON)
+        assertThat(rig.recreated(this).onRequest(null).accent).isEqualTo(Accent.RED_CANYON)
+
+        // A name this version does not know, as after a downgrade or a renamed entry.
+        data.edit { it[stringPreferencesKey("accent")] = "QUICKSAND" }
+        assertThat(rig.tile.onRequest(null).accent).isEqualTo(Accent.DEFAULT)
+    }
+
+    @Test fun `an accent file that cannot be read still draws the tile, in the default`() = runTest {
+        val file = File(temp.root, "appearance.preferences_pb").apply { writeBytes(ByteArray(64) { 0x7F }) }
+        val store = DataStoreAccentStore(PreferenceDataStoreFactory.create(scope = backgroundScope) { file })
+        val rig = Rig(this, "r2_unlocked", accents = store)
+        val model = rig.tile.onRequest(null)
+        assertThat(model.accent).isEqualTo(Accent.DEFAULT)
+        // The rest of the tile is all there: the one-tap lock is still offered.
+        assertThat(model.actionIds.keys).contains(ControlId.LOCK)
+        // Choosing a color then must not throw either, whether or not it can be kept.
+        store.set(Accent.STORM_BLUE)
+        assertThat(rig.sent).isEmpty()
     }
 
     @Test fun `unlock and cargo actions are never single-tap on the tile`() = runTest {

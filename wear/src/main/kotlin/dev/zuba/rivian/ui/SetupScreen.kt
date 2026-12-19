@@ -137,7 +137,7 @@ fun SetupScreen(session: ServerSession, onConnected: () -> Unit) {
                 }
                 SetupStep.REVIEW -> {
                     item { Text("Sign in to", style = MaterialTheme.typography.titleSmall) }
-                    item { Text(origin, color = Amber, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center) }
+                    item { Text(origin, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center) }
                     item { Button(onClick = ::startSignIn, modifier = Modifier.fillMaxWidth(), label = { Text("Sign in on phone") }) }
                     item {
                         FilledTonalButton(onClick = { step = SetupStep.ENTER }, modifier = Modifier.fillMaxWidth(), label = { Text("Edit") })
@@ -200,7 +200,7 @@ private fun UrlField(state: TextFieldState, onDone: () -> Unit) {
             state = state,
             lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-            cursorBrush = SolidColor(Amber),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.None,
                 autoCorrectEnabled = false,
