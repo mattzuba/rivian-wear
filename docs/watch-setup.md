@@ -10,10 +10,15 @@ command without `-s` either fails or lands on the wrong one.
 
 ## 1. Get the app
 
-Download the `.apk` file from the [latest release](../../../releases/latest) to your computer.
+Download `rivian-wear-<version>.apk` from the [latest release](../../../releases/latest) to
+your computer.
 
-There is one build, and it includes the controls. They stay off until you turn on **Vehicle
-controls** in the watch's Settings and allow actions in HA, so a fresh install only reads.
+There is one build of the app, and it includes the controls. They stay off until you turn on
+**Vehicle controls** in the watch's Settings and allow actions in HA, so a fresh install only
+reads.
+
+The release also holds `rivian-wear-demo-<version>.apk`. That is a separate demo app with
+made-up data. It cannot reach Home Assistant or a vehicle, and installs beside the real one.
 
 To update later, download the newer file and install it the same way (section 3). The
 sign-in is kept.

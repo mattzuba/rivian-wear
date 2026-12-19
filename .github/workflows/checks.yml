@@ -1,0 +1,103 @@
+name: Checks
+
+# Runs on every pull request and on main. The release workflow also calls it, so a release
+# is never built from code that fails here.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        description: What to check out. Empty means the commit that started the run.
+        type: string
+        default: ""
+
+# Read the code and nothing else. No secret is used here, so a pull request from a fork
+# runs exactly the same checks.
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  # A newer push to a pull request replaces the run for the older one.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  app:
+    name: Test, lint and build the app
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      # Also checks that the Gradle wrapper in the repository is a genuine one.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # The open-source cache. The default one is free for public repositories only.
+          cache-provider: basic
+
+      # The Android Gradle Plugin downloads the SDK platform and build tools it needs.
+      - name: Unit tests
+        run: ./gradlew :wear:testDemoDebugUnitTest :wear:testLiveDebugUnitTest
+
+      - name: Lint
+        run: ./gradlew :wear:lintDemoDebug :wear:lintLiveDebug
+
+      - name: Build the debug apps and the on-device test
+        run: ./gradlew :wear:assembleDemoDebug :wear:assembleLiveDebug :wear:assembleLiveDebugAndroidTest
+
+      # The same shrinking and the same controls flag as a release, signed with a throwaway
+      # debug key. It catches code that only breaks once it is optimized.
+      - name: Build the optimized apps
+        run: ./gradlew :wear:assembleDemoSideload :wear:assembleLiveSideload -PrivianCommands=true
+
+      # The demo tests draw every tile. Download this to review a layout change.
+      - name: Keep the tile previews
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tile-previews
+          path: wear/build/outputs/tile-previews/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Keep the test and lint reports
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports
+          path: |
+            wear/build/reports/
+            wear/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  home-assistant:
+    name: Check the Home Assistant package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+
+      - name: Install PyYAML and Jinja2
+        run: python -m pip install PyYAML Jinja2
+
+      - name: Run the package check
+        run: python home-assistant/tools/check_package.py

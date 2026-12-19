@@ -1,0 +1,164 @@
+name: Release
+
+# Publishing a release on GitHub starts this. The release's tag is the version: v1.2.3
+# builds version 1.2.3 of both apps, signs them and attaches them to that release.
+# docs/development.md, "Publishing a release", has the steps and the four secrets.
+
+on:
+  release:
+    types: [published]
+  # Builds an existing release again, for when a run failed for a reason outside the code.
+  # Run it from main: it uses this file from main and the source from the tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of an existing release, for example v1.2.3
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Read the version from the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - id: read
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          # The same rule as rivianVersion in wear/build.gradle.kts, with a "v" in front.
+          if [[ ! "$TAG" =~ ^v((0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?))$ ]]; then
+            echo "::error::The tag '$TAG' is not a version. Use a tag such as v1.2.3: three numbers, minor and patch at most 99."
+            exit 1
+          fi
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/checks.yml
+    with:
+      ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
+
+  build:
+    name: Build, sign and attach the APKs
+    needs: [version, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      # To attach files to the release.
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # A release is built from the source alone, with nothing saved by an earlier run.
+          cache-disabled: true
+
+      # The build reads the key through keystore.properties, the same as on a developer's
+      # computer. Both files exist only for the build step and are removed right after it.
+      - name: Put the signing key in place
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          missing=0
+          [[ -n "$KEYSTORE_BASE64" ]] || { echo "::error::The secret RELEASE_KEYSTORE_BASE64 is not set."; missing=1; }
+          [[ -n "$STORE_PASSWORD" ]] || { echo "::error::The secret RELEASE_KEYSTORE_PASSWORD is not set."; missing=1; }
+          [[ -n "$KEY_ALIAS" ]] || { echo "::error::The secret RELEASE_KEY_ALIAS is not set."; missing=1; }
+          [[ -n "$KEY_PASSWORD" ]] || { echo "::error::The secret RELEASE_KEY_PASSWORD is not set."; missing=1; }
+          # Without the key the build would succeed and produce APKs nobody can install.
+          [[ "$missing" == 0 ]] || exit 1
+
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/release.jks"
+          # A backslash starts an escape in a properties file, so each one is doubled.
+          escaped() { printf '%s' "$1" | sed 's/\\/\\\\/g'; }
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$(escaped "$STORE_PASSWORD")"
+            echo "keyAlias=$(escaped "$KEY_ALIAS")"
+            echo "keyPassword=$(escaped "$KEY_PASSWORD")"
+          } > keystore.properties
+
+      # The released live app can send commands once its owner turns them on, on the watch
+      # and in Home Assistant. The flag has no effect on the demo app.
+      - name: Build both apps
+        run: ./gradlew :wear:assembleDemoRelease :wear:assembleLiveRelease "-PrivianVersion=$VERSION" -PrivianCommands=true
+
+      - name: Remove the signing key
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/release.jks" keystore.properties
+
+      - name: Name and verify the APKs
+        run: |
+          out="$RUNNER_TEMP/release-files"
+          mkdir -p "$out"
+          cp wear/build/outputs/apk/live/release/wear-live-release.apk "$out/rivian-wear-$VERSION.apk"
+          cp wear/build/outputs/apk/demo/release/wear-demo-release.apk "$out/rivian-wear-demo-$VERSION.apk"
+
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+
+          # Prints the signing certificate's SHA-256, or fails if the APK is not what the
+          # release should hold: the right app, the tag's version, and a valid signature.
+          verified() {
+            local file="$1" package="$2" name="$3" badge certs
+            badge="$("$tools/aapt2" dump badging "$file" | head -n 1)"
+            if [[ "$badge" != "package: name='$package' versionCode='"*"' versionName='$name' "* ]]; then
+              echo "::error::$(basename "$file") is not $package version $name. It says: $badge" >&2
+              return 1
+            fi
+            echo "$(basename "$file"): $badge" >&2
+            certs="$("$tools/apksigner" verify --print-certs "$file")" || {
+              echo "::error::$(basename "$file") has no valid signature." >&2
+              return 1
+            }
+            # The words before "certificate" differ between versions of apksigner.
+            sed -n 's/^.*certificate SHA-256 digest: //p' <<< "$certs" | head -n 1
+          }
+
+          live_cert="$(verified "$out/rivian-wear-$VERSION.apk" dev.zuba.rivian "$VERSION")"
+          demo_cert="$(verified "$out/rivian-wear-demo-$VERSION.apk" dev.zuba.rivian.demo "$VERSION-demo")"
+          if [[ -z "$live_cert" || "$live_cert" != "$demo_cert" ]]; then
+            echo "::error::The two APKs are not signed with the same key."
+            exit 1
+          fi
+
+          (cd "$out" && sha256sum -- *.apk > SHA256SUMS.txt)
+
+          {
+            echo "### Rivian for Pixel Watch $VERSION"
+            echo
+            echo "Signing certificate SHA-256: \`$live_cert\`"
+            echo
+            echo '```'
+            cat "$out/SHA256SUMS.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attach the APKs to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/release-files/* --clobber --repo "$GITHUB_REPOSITORY"

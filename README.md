@@ -91,8 +91,9 @@ is checked.
 1. **Set up Home Assistant.** Follow
    [docs/home-assistant-setup.md](docs/home-assistant-setup.md). You add one file, with one
    find-and-replace in it, and check the result.
-2. **Download the app.** Get the `.apk` file from the
-   [latest release](../../releases/latest).
+2. **Download the app.** Get `rivian-wear-<version>.apk` from the
+   [latest release](../../releases/latest). The `rivian-wear-demo` file beside it is a
+   demo with made-up data that needs no vehicle.
 3. **Install it and sign in.** [docs/watch-setup.md](docs/watch-setup.md) covers connecting
    the watch to `adb`, installing, adding the tile and signing in. Sign in as a separate,
    non-admin Home Assistant user.

@@ -247,10 +247,10 @@ file, the password, the alias, and the password again. Git ignores `keystore.pro
 `*.jks` and `*.keystore`. Never commit any of them, and never paste the password anywhere
 else.
 
-**4. Build.**
+**4. Build.** Give the build its version:
 
 ```bash
-./gradlew :wear:assembleLiveRelease -PrivianCommands=true
+./gradlew :wear:assembleLiveRelease -PrivianCommands=true -PrivianVersion=1.2.3
 ```
 
 The result is `wear/build/outputs/apk/live/release/wear-live-release.apk`. Leave out
@@ -260,7 +260,7 @@ The demo app is signed with the same key. The key belongs to the `release` build
 to one flavor:
 
 ```bash
-./gradlew :wear:assembleDemoRelease
+./gradlew :wear:assembleDemoRelease -PrivianVersion=1.2.3
 ```
 
 The result is `wear/build/outputs/apk/demo/release/wear-demo-release.apk`. It is a separate
@@ -276,11 +276,98 @@ It prints the certificate's name and its SHA-256 fingerprint. The fingerprint is
 for every release made with this key, demo or live. Publishing it in the release notes lets people check
 that a download is yours.
 
-**6. Before each later release,** raise `versionCode` in `wear/build.gradle.kts`. Android
-refuses to install a lower number over a higher one.
+**6. For each later release, use a higher version.** Android refuses to install a lower
+version over a higher one. [Version numbers](#version-numbers) has the rule.
 
 A `sideload` or `debug` build is signed with a different key. Moving a watch from one of
 those to a release build means removing the app once and signing in again.
+
+## Version numbers
+
+No file holds the version. A build takes it from `-PrivianVersion`, which must be three
+numbers such as `1.2.3`. Anything else stops the build.
+
+Android compares two installs by a single whole number, the version code. The build works it
+out from the same three numbers: major × 10000 + minor × 100 + patch. So `0.1.0` is 100,
+`1.2.3` is 10203, and a higher version always installs over a lower one. Minor and patch
+therefore stop at 99.
+
+A build without `-PrivianVersion` is a development build: version `0.0.0-dev`, code 1.
+Android will not install it over a published release signed with the same key. Pass a
+version at least as high as the installed one to do that.
+
+## Checks on GitHub
+
+Two workflows in `.github/workflows/` run on GitHub Actions. Neither installs anything or
+contacts a Home Assistant server or a vehicle.
+
+`checks.yml` runs on every pull request and on every push to `main`. It runs the unit tests
+and lint for both flavors, builds the debug apps, builds (but cannot run) the on-device
+token storage test, builds the optimized apps with controls, and runs the
+[Home Assistant package check](#checking-the-home-assistant-package). It uses no secret, so
+a pull request from a fork gets the same checks. Each run keeps the tile previews as a
+download named `tile-previews`, and the test and lint reports when something fails.
+
+To make a failing check block merging, add the two jobs as required status checks in the
+repository's branch protection settings.
+
+## Publishing a release
+
+`release.yml` runs when a release is published on GitHub. The release's tag is the version:
+tag `v1.2.3` builds version 1.2.3. It runs the checks above on the tagged commit, builds the
+`release` type of both apps, signs them, and attaches three files to the release:
+
+| File | What it is |
+| --- | --- |
+| `rivian-wear-1.2.3.apk` | The live app, built with `-PrivianCommands=true` |
+| `rivian-wear-demo-1.2.3.apk` | The demo app |
+| `SHA256SUMS.txt` | Checksums of the two APKs |
+
+**Once: give GitHub the signing key.** The workflow needs the key from
+[Signing a release](#signing-a-release) as four repository secrets, under **Settings ›
+Secrets and variables › Actions**. They hold the same four things as `keystore.properties`.
+
+| Secret | Value |
+| --- | --- |
+| `RELEASE_KEYSTORE_BASE64` | The key file, base64-encoded |
+| `RELEASE_KEYSTORE_PASSWORD` | `storePassword` |
+| `RELEASE_KEY_ALIAS` | `keyAlias` |
+| `RELEASE_KEY_PASSWORD` | `keyPassword` |
+
+With the [GitHub CLI](https://cli.github.com/) the key file never passes through the
+clipboard. On a Mac, write `base64 -i` in place of `base64 -w0`.
+
+```bash
+base64 -w0 "$HOME/rivian-wear-release.jks" | gh secret set RELEASE_KEYSTORE_BASE64
+```
+
+```bash
+gh secret set RELEASE_KEYSTORE_PASSWORD
+```
+
+The second form asks for the value without showing it; use it for the other three. GitHub
+never shows a secret again and hides it in logs. A pull request from a fork cannot read
+secrets. Anyone who can push a branch to the repository itself can, by changing a workflow,
+so give that right only to people you would give the key.
+
+**For each release:**
+
+1. On GitHub, open **Releases › Draft a new release**. Under **Choose a tag**, type a new tag
+   such as `v1.2.3` and choose **Create new tag on publish**. Write the notes and publish.
+2. Watch the **Release** run under **Actions**. It takes several minutes, and the release
+   has no files until it finishes.
+3. The run's summary shows the signing certificate's SHA-256 fingerprint and the checksums.
+   The fingerprint must be the same for every release.
+
+A tag that is not `v` and three numbers fails the run in its first step, before anything is
+built. A release marked as a pre-release is built the same way; links to the "latest
+release" skip it, which makes a pre-release a safe first try.
+
+If a run fails for a reason outside the code, such as a missing secret, fix that and choose
+**Re-run jobs**. If the workflow file itself was wrong, fix it on `main`, then start
+**Release** by hand under **Actions › Release › Run workflow** with the tag: it builds the
+tagged source with the corrected workflow. If the app's code was wrong, publish the fix as
+the next version.
 
 ## Source layout
 

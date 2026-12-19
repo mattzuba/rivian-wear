@@ -16,6 +16,19 @@ val keystoreProperties: Properties? = rootProject.file("keystore.properties").ta
 fun Properties.required(name: String): String =
     getProperty(name)?.trim()?.takeIf { it.isNotEmpty() } ?: error("keystore.properties has no value for '$name'")
 
+// The version is the release tag: the release workflow passes -PrivianVersion=1.2.3 for the
+// tag v1.2.3, and nothing in this file is raised by hand. The version code is worked out
+// from the same three numbers (1.2.3 gives 10203), so a later release always installs over
+// an earlier one. That is why minor and patch stop at 99. Without the property this is a
+// development build: code 1, which Android will not install over a published release.
+val releaseVersion: String? = providers.gradleProperty("rivianVersion").orNull?.trim()?.takeIf { it.isNotEmpty() }
+val releaseVersionCode: Int? = releaseVersion?.let { text ->
+    val numbers = Regex("""(0|[1-9]\d{0,3})\.(0|[1-9]\d?)\.(0|[1-9]\d?)""").matchEntire(text)
+        ?: error("rivianVersion must be three numbers such as 1.2.3, minor and patch at most 99. Got '$text'.")
+    val (major, minor, patch) = numbers.destructured.toList().map(String::toInt)
+    (major * 10_000 + minor * 100 + patch).also { check(it > 0) { "rivianVersion must be above 0.0.0." } }
+}
+
 android {
     namespace = "dev.zuba.rivian"
     compileSdk {
@@ -26,8 +39,8 @@ android {
         applicationId = "dev.zuba.rivian"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = releaseVersionCode ?: 1
+        versionName = releaseVersion ?: "0.0.0-dev"
         // Used only by the on-device Keystore check (docs/development.md). Never run it with `connected…` tasks.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
