@@ -364,10 +364,52 @@ built. A release marked as a pre-release is built the same way; links to the "la
 release" skip it, which makes a pre-release a safe first try.
 
 If a run fails for a reason outside the code, such as a missing secret, fix that and choose
-**Re-run jobs**. If the workflow file itself was wrong, fix it on `main`, then start
-**Release** by hand under **Actions › Release › Run workflow** with the tag: it builds the
-tagged source with the corrected workflow. If the app's code was wrong, publish the fix as
-the next version.
+**Re-run jobs**. The workflow can also be started by hand under **Actions › Release › Run
+workflow**: choose the release's tag under **Use workflow from**. Either way the run uses
+the code and the workflow file as they are at the tag. If one of those was wrong, publish
+the fix as the next version.
+
+## Running the workflows on your computer
+
+[act](https://github.com/nektos/act), also installed as `gh act`, runs both workflows in a
+container. It is a way to try a change to them before pushing. A full run takes 15 to 20
+minutes. Three things differ from GitHub:
+
+- act's standard image has no Android SDK. The container gets a folder that holds only your
+  accepted SDK licence, named as `ANDROID_HOME`; the build downloads the rest into it.
+- The steps that upload artifacts and attach files to a release are skipped under act.
+- act uses the files in your folder, not a tag. The release workflow takes its tag from an
+  event file.
+
+Once, copy the licence from your SDK folder into a container volume:
+
+```bash
+tar -C "$HOME/Android/Sdk" -c licenses | docker run --rm -i -v rivian-act-sdk:/sdk catthehacker/ubuntu:act-latest tar -x -C /sdk
+```
+
+The checks:
+
+```bash
+gh act pull_request -W .github/workflows/checks.yml -P ubuntu-latest=catthehacker/ubuntu:act-latest --container-options "-v rivian-act-sdk:/opt/android-sdk" --env ANDROID_HOME=/opt/android-sdk
+```
+
+The release workflow needs two more things. One is an event file, kept outside the project,
+that says which tag was published:
+
+```json
+{"action": "published", "release": {"tag_name": "v0.0.1"}}
+```
+
+The other is the four secrets. Use a throwaway key made for the test, never your release
+key. With `-s NAME` and no value, act reads the secret from the environment variable of
+that name:
+
+```bash
+gh act release -e <event-file> -W .github/workflows/release.yml -P ubuntu-latest=catthehacker/ubuntu:act-latest --container-options "-v rivian-act-sdk:/opt/android-sdk" --env ANDROID_HOME=/opt/android-sdk -s RELEASE_KEYSTORE_BASE64 -s RELEASE_KEYSTORE_PASSWORD -s RELEASE_KEY_ALIAS -s RELEASE_KEY_PASSWORD
+```
+
+`gh act` hands the run your own GitHub sign-in. That is why the step that attaches files to
+a release never runs under act.
 
 ## Source layout
 

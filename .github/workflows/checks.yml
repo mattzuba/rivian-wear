@@ -8,11 +8,6 @@ on:
   push:
     branches: [main]
   workflow_call:
-    inputs:
-      ref:
-        description: What to check out. Empty means the commit that started the run.
-        type: string
-        default: ""
 
 # Read the code and nothing else. No secret is used here, so a pull request from a fork
 # runs exactly the same checks.
@@ -20,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: checks-${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  group: checks-${{ github.workflow }}-${{ github.ref }}
   # A newer push to a pull request replaces the run for the older one.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -32,7 +27,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -62,8 +56,9 @@ jobs:
         run: ./gradlew :wear:assembleDemoSideload :wear:assembleLiveSideload -PrivianCommands=true
 
       # The demo tests draw every tile. Download this to review a layout change.
+      # Both uploads are skipped under act, whose artifact server cannot take them.
       - name: Keep the tile previews
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !env.ACT }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tile-previews
@@ -72,7 +67,7 @@ jobs:
           retention-days: 14
 
       - name: Keep the test and lint reports
-        if: ${{ failure() }}
+        if: ${{ failure() && !env.ACT }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reports
@@ -89,7 +84,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

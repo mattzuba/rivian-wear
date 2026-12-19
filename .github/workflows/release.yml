@@ -7,20 +7,15 @@ name: Release
 on:
   release:
     types: [published]
-  # Builds an existing release again, for when a run failed for a reason outside the code.
-  # Run it from main: it uses this file from main and the source from the tag.
+  # Builds an existing release again. Choose the release's tag under "Use workflow from":
+  # the run then uses this file and the source as they are at that tag.
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Tag of an existing release, for example v1.2.3
-        required: true
-        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -31,9 +26,10 @@ jobs:
     outputs:
       version: ${{ steps.read.outputs.version }}
     steps:
-      - id: read
+      - name: Check the tag
+        id: read
         env:
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
           # The same rule as rivianVersion in wear/build.gradle.kts, with a "v" in front.
           if [[ ! "$TAG" =~ ^v((0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?))$ ]]; then
@@ -42,11 +38,10 @@ jobs:
           fi
           echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
 
+  # Every job checks out the commit that started the run, which is the tagged one.
   checks:
     needs: version
     uses: ./.github/workflows/checks.yml
-    with:
-      ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
 
   build:
     name: Build, sign and attach the APKs
@@ -57,12 +52,11 @@ jobs:
       # To attach files to the release.
       contents: write
     env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      TAG: ${{ github.event.release.tag_name || github.ref_name }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
           persist-credentials: false
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -158,7 +152,10 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Never from a local run with act: it holds a real GitHub token, and a locally built
+      # APK must not replace a published one.
       - name: Attach the APKs to the release
+        if: ${{ !env.ACT }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" "$RUNNER_TEMP"/release-files/* --clobber --repo "$GITHUB_REPOSITORY"
