@@ -1,13 +1,19 @@
 name: Checks
 
-# Runs on every pull request and on main. The release workflow also calls it, so a release
-# is never built from code that fails here.
+# Runs on every pull request. The release workflow also calls it, without the builds, so a
+# release is never built from code that fails the tests or lint.
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_call:
+    inputs:
+      # The release workflow sets this: its own build is the build check. It is "skip" and
+      # not "build" because an input is empty on a pull request, and empty has to mean
+      # that everything runs.
+      skip_builds:
+        description: Leave out the steps that only build APKs.
+        type: boolean
+        default: false
 
 # Read the code and nothing else. No secret is used here, so a pull request from a fork
 # runs exactly the same checks.
@@ -48,11 +54,13 @@ jobs:
         run: ./gradlew :wear:lintDemoDebug :wear:lintLiveDebug
 
       - name: Build the debug apps and the on-device test
+        if: ${{ !inputs.skip_builds }}
         run: ./gradlew :wear:assembleDemoDebug :wear:assembleLiveDebug :wear:assembleLiveDebugAndroidTest
 
       # The same shrinking and the same controls flag as a release, signed with a throwaway
       # debug key. It catches code that only breaks once it is optimized.
       - name: Build the optimized apps
+        if: ${{ !inputs.skip_builds }}
         run: ./gradlew :wear:assembleDemoSideload :wear:assembleLiveSideload -PrivianCommands=true
 
       # The demo tests draw every tile. Download this to review a layout change.

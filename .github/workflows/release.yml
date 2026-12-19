@@ -39,9 +39,12 @@ jobs:
           echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
 
   # Every job checks out the commit that started the run, which is the tagged one.
+  # Tests, lint and the Home Assistant package check. The build below is the build check.
   checks:
     needs: version
     uses: ./.github/workflows/checks.yml
+    with:
+      skip_builds: true
 
   build:
     name: Build, sign and attach the APKs

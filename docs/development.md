@@ -301,9 +301,10 @@ version at least as high as the installed one to do that.
 Two workflows in `.github/workflows/` run on GitHub Actions. Neither installs anything or
 contacts a Home Assistant server or a vehicle.
 
-`checks.yml` runs on every pull request and on every push to `main`. It runs the unit tests
-and lint for both flavors, builds the debug apps, builds (but cannot run) the on-device
-token storage test, builds the optimized apps with controls, and runs the
+`checks.yml` runs on every pull request. It does not run on a push to `main`; a release
+runs it again (see below). It runs the unit tests and lint for both flavors, builds the
+debug apps, builds (but cannot run) the on-device token storage test, builds the optimized
+apps with controls, and runs the
 [Home Assistant package check](#checking-the-home-assistant-package). It uses no secret, so
 a pull request from a fork gets the same checks. Each run keeps the tile previews as a
 download named `tile-previews`, and the test and lint reports when something fails.
@@ -314,8 +315,9 @@ repository's branch protection settings.
 ## Publishing a release
 
 `release.yml` runs when a release is published on GitHub. The release's tag is the version:
-tag `v1.2.3` builds version 1.2.3. It runs the checks above on the tagged commit, builds the
-`release` type of both apps, signs them, and attaches three files to the release:
+tag `v1.2.3` builds version 1.2.3. It runs the tests, lint and Home Assistant package check
+from above on the tagged commit, without their builds. Then it builds the `release` type of
+both apps, signs them, and attaches three files to the release:
 
 | File | What it is |
 | --- | --- |
