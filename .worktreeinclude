@@ -1,0 +1,4 @@
+# Git-ignored files that Claude Code copies into each new worktree it creates.
+# Secrets and personal files stay out of this list.
+/CLAUDE.md
+/local.properties

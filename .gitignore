@@ -25,3 +25,6 @@ home-assistant/*.local.md
 
 .DS_Store
 CLAUDE.md
+
+# Agent worktrees
+.claude/worktrees/
