@@ -1,4 +1,4 @@
-# Rivian for Pixel Watch
+# Rivian for Wear OS Watch
 
 A Wear OS tile that shows your Rivian's charge, range, lock and charging status at a glance,
 with climate and lock controls one tap away. It reads everything from your own
