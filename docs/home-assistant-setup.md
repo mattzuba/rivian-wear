@@ -75,6 +75,8 @@ has one.
 4. Click the sensor and look at its attributes:
 
    - `battery_pct`, `range_value` and `lock_state` match the Rivian app;
+   - `vehicle_name` is the name you know the vehicle by, or its model if it has none. To
+     change it or leave it out, see [The vehicle's name](#the-vehicles-name);
    - `vehicle_model` is your vehicle's model;
    - `supported_actions` lists what your vehicle can do. The package works this out by
      itself, and it enables nothing;
@@ -146,6 +148,25 @@ Things to know:
 
 If the watch shows a message after a tap, see
 [What the watch says after a tap](#what-the-watch-says-after-a-tap).
+
+## The vehicle's name
+
+The tile shows the vehicle's name along the bottom, and Details has it in a **Name** row. It
+is the name of the vehicle's device in Home Assistant: your own, if you renamed the device
+there, otherwise the one the Rivian integration gave it, which is the model if the vehicle
+has no name.
+
+- **To change it,** open the vehicle's device under **Settings → Devices & services → Rivian
+  (Unofficial)**, click the pencil and type another name. Home Assistant may also offer to
+  rename the entities. Decline that: the package relies on their present names. The watch
+  shows the new name after its next reading. If it does not, reload **Developer Tools → YAML →
+  Template entities**.
+- **To leave it out,** delete the `vehicle_name` lines from `rivian_watch.yaml` and reload
+  **Developer Tools → YAML → Template entities**. The watch then shows no name.
+- **It shows in screenshots** of the tile and of Details. Crop it out before you share one, if
+  the name is private.
+- The app keeps at most 32 characters, and the tile shortens a name that is too long for the
+  screen. On a watch too old to draw curved text upright, only Details has the name.
 
 ## Optional: Wi-Fi and cellular details
 
@@ -373,8 +394,9 @@ Restoring the backup is never needed just to undo this.
 integration's own update warning. Each attribute is one tidied-up value: Rivian's many
 charger states become one of six, and the lock entity and the lock sensor are cross-checked
 and become `unknown` if they disagree. A value HA cannot provide is left empty; it is never
-turned into zero, "unlocked" or "stopped". The snapshot holds no VIN, location or vehicle
-name, and the app asks HA for nothing else. If you enable the optional Wi-Fi sensors it does
+turned into zero, "unlocked" or "stopped". The snapshot holds no VIN or location, and the app
+asks HA for nothing else. It does hold the vehicle's name, unless you
+[leave it out](#the-vehicles-name). If you enable the optional Wi-Fi sensors it does
 hold the name of the Wi-Fi network the vehicle is on. Changing it changes nothing on the vehicle.
 
 **Background refresh.** While the tile is installed, the watch reads the snapshot about every

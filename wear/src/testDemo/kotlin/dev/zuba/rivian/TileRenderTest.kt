@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import androidx.wear.protolayout.DeviceParametersBuilders
 import androidx.wear.protolayout.LayoutElementBuilders.Layout
 import androidx.wear.protolayout.ProtoLayoutScope
+import androidx.wear.protolayout.expression.VersionBuilders.VersionInfo
 import androidx.wear.protolayout.material3.materialScopeWithResources
 import androidx.wear.tiles.renderer.TileRenderer
 import com.google.common.truth.Truth.assertThat
@@ -36,9 +37,12 @@ import dev.zuba.rivian.domain.VehicleViewState
 import dev.zuba.rivian.domain.ViewStateReducer
 import dev.zuba.rivian.testing.NOW
 import dev.zuba.rivian.testing.UTC_FORMATTER
+import dev.zuba.rivian.tile.NAME_CLEARANCE_DP
+import dev.zuba.rivian.tile.RING_CLEARANCE_DP
 import dev.zuba.rivian.tile.RING_INSET_DP
 import dev.zuba.rivian.tile.RING_THICKNESS_DP
 import dev.zuba.rivian.tile.rivianTileLayout
+import dev.zuba.rivian.tile.tileName
 import dev.zuba.rivian.ui.MainActivity
 import java.io.File
 import java.time.Clock
@@ -66,6 +70,9 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TileRenderTest {
 
+    /** The schema version of the renderer these tests draw with, as a current watch reports it. */
+    private val CURRENT_RENDERER = VersionInfo.Builder().setMajor(1).setMinor(600).build()
+
     init {
         // Draw through the hardware pipeline so rounded clips match a device.
         System.setProperty("robolectric.pixelCopyRenderMode", "hardware")
@@ -85,7 +92,13 @@ class TileRenderTest {
      * Renders one state on a round screen of [sizeDp] inside a real (simulated) window, so
      * that rounded clipping is drawn the way a device draws it.
      */
-    private fun render(state: VehicleViewState, sizeDp: Int, fontScale: Float = 1f, accent: Accent = Accent.DEFAULT): Rendered {
+    private fun render(
+        state: VehicleViewState,
+        sizeDp: Int,
+        fontScale: Float = 1f,
+        accent: Accent = Accent.DEFAULT,
+        renderer: VersionInfo = CURRENT_RENDERER,
+    ): Rendered {
         RuntimeEnvironment.setQualifiers("w${sizeDp}dp-h${sizeDp}dp-round-xhdpi")
         RuntimeEnvironment.setFontScale(fontScale)
         val controller = Robolectric.buildActivity(Activity::class.java)
@@ -103,11 +116,12 @@ class TileRenderTest {
             .setFontScale(fontScale)
             .setScreenShape(DeviceParametersBuilders.SCREEN_SHAPE_ROUND)
             .setDevicePlatform(DeviceParametersBuilders.DEVICE_PLATFORM_WEAR_OS)
+            .setRendererSchemaVersion(renderer)
             .build()
         val scope = ProtoLayoutScope()
         val actionIds = state.tileControls.filter { it.press is Press.OneTap }.associate { it.id to "a:preview-${it.id.name}" }
         val root = materialScopeWithResources(activity, scope, device, allowDynamicTheme = false) {
-            rivianTileLayout(state, actionIds, "r:preview", ComponentName(activity, MainActivity::class.java), accent)
+            rivianTileLayout(state, actionIds, "r:preview", ComponentName(activity, MainActivity::class.java), accent, tileName(state, renderer))
         }
 
         val parent = FrameLayout(activity)
@@ -339,6 +353,108 @@ class TileRenderTest {
             }
         }
         RuntimeEnvironment.setFontScale(1f)
+    }
+
+    // ---- The vehicle's name, curved along the bottom ----
+    // Curved text is not a TextView, so it is found by comparing a tile with the same tile without a name.
+
+    private fun pixels(rendered: Rendered): IntArray {
+        val size = rendered.bitmap.width
+        return IntArray(size * size).also { rendered.bitmap.getPixels(it, 0, size, 0, 0, size, size) }
+    }
+
+    private fun brightness(pixel: Int) = Color.red(pixel) + Color.green(pixel) + Color.blue(pixel)
+
+    /**
+     * Checks one tile with a name against [plain], the same tile without one: a name is there,
+     * nothing else changed, and the name is clear of the ring and of everything else.
+     */
+    private fun assertNameIsClear(plain: Rendered, named: Rendered, where: String) {
+        val size = plain.bitmap.width
+        val before = pixels(plain)
+        val after = pixels(named)
+        val name = before.indices.filter { before[it] != after[it] }
+        assertWithMessage("$where: a name is drawn").that(name).isNotEmpty()
+
+        // Faint edges count: any pixel that is not the black background is "something else".
+        val taken = BooleanArray(before.size) { brightness(before[it]) > 30 }
+        // Only ever drawn on empty background, so nothing else moved, changed or was covered.
+        assertWithMessage("$where: nothing but the name changed").that(name.none { taken[it] }).isTrue()
+
+        val center = size / 2.0
+        fun fromCenter(pixel: Int) = hypot(pixel % size + 0.5 - center, pixel / size + 0.5 - center)
+        val ringEdge = center - (RING_INSET_DP + RING_THICKNESS_DP) * plain.density
+        val ringGap = (ringEdge - name.maxOf(::fromCenter)) / plain.density
+        assertWithMessage("$where: dp between the name and the ring").that(ringGap).isAtLeast(RING_CLEARANCE_DP.toDouble())
+
+        val content = BooleanArray(before.size) { taken[it] && fromCenter(it) < ringEdge - 1 }
+        val clearance = (NAME_CLEARANCE_DP * plain.density).toInt()
+        val around = (-clearance..clearance).flatMap { dy ->
+            (-clearance..clearance).filter { dx -> dx * dx + dy * dy < clearance * clearance }.map { dx -> dy * size + dx }
+        }.toIntArray()
+        val touching = name.count { pixel -> around.any { content[pixel + it] } }
+        assertWithMessage("$where: name pixels within $NAME_CLEARANCE_DP dp of something else").that(touching).isEqualTo(0)
+        assertWithMessage("$where: tap targets").that(named.targets).isEqualTo(plain.targets)
+    }
+
+    private val shortName = "R2"
+    private val longName = "Juniper Wandering Wagons"
+    private val widestName = "W".repeat(32)
+    /** Narrow, tall letters: shortened, these come closest to the limit. */
+    private val narrowName = "l".repeat(32)
+
+    @Test fun `the vehicle's name moves nothing and stays clear of everything, whatever its length`() {
+        // The lowest and widest a time can sit: a dated one, under a two-line status. A reading
+        // from just before midnight shows it.
+        val lowest = viewState("r2_charging").copy(lastReadText = "Nov 28, 10:08 PM")
+        val states = DemoScenarios.all.map { viewState(it.id) }.filter { !it.needsSetup } + listOf(
+            viewState("not_confirmed", CommandStatus.NotConfirmed(VehicleAction.LOCK)),
+            viewState("not_confirmed", CommandStatus.NotConfirmed(VehicleAction.LOCK)).copy(lastReadText = "Nov 28, 10:08 PM", lastReadWarning = true),
+        )
+        // One of each arrangement. The figures and words themselves do not move the time.
+        val arrangements = listOf(lowest) + states.distinctBy {
+            listOf(it.status.text.contains(" • "), it.status.warning, it.lastReadText, it.tileControls.size)
+        }
+        assertThat(arrangements.map { it.tileControls.size }.toSet()).containsAtLeast(0, 1, 2)
+
+        val sheet = mutableListOf<Pair<String, Bitmap>>()
+        for (sizeDp in listOf(192, 204, 228)) for (fontScale in listOf(1f, 1.3f)) {
+            for (state in arrangements) {
+                val plain = render(state.copy(vehicleName = null), sizeDp, fontScale)
+                for (name in listOf(shortName, longName, widestName, narrowName)) {
+                    val named = render(state.copy(vehicleName = name), sizeDp, fontScale)
+                    assertNameIsClear(plain, named, "\"$name\" with ${state.status.text}, ${state.lastReadText} at $sizeDp dp, font x$fontScale")
+                    if (state === lowest && name != narrowName) sheet += "$sizeDp dp, x$fontScale" to Bitmap.createScaledBitmap(named.bitmap, 456, 456, true)
+                }
+            }
+        }
+        // The limit is worked out per size and font scale, so try the steps between those as well.
+        val between = listOf(192 to 0.94f, 192 to 1.1f, 192 to 1.12f, 204 to 1.24f, 224 to 1f, 225 to 1.1f, 228 to 0.94f, 228 to 1.12f, 228 to 1.5f)
+        for ((sizeDp, fontScale) in between) {
+            val plain = render(lowest.copy(vehicleName = null), sizeDp, fontScale)
+            for (name in listOf(widestName, narrowName)) {
+                assertNameIsClear(plain, render(lowest.copy(vehicleName = name), sizeDp, fontScale), "\"$name\" at $sizeDp dp, font x$fontScale")
+            }
+        }
+        RuntimeEnvironment.setFontScale(1f)
+        save(contactSheet(sheet, columns = 6), "contact-sheet-names")
+    }
+
+    @Test fun `a renderer that cannot draw the name upright gets the tile without it`() {
+        val state = viewState("r2_parked_hot")
+        val nameless = state.copy(vehicleName = null)
+        fun version(major: Int, minor: Int) = VersionInfo.Builder().setMajor(major).setMinor(minor).build()
+        for (old in listOf(version(1, 0), version(1, 299))) {
+            assertWithMessage("$old").that(pixels(render(state, 204, renderer = old))).isEqualTo(pixels(render(nameless, 204, renderer = old)))
+        }
+        val first = version(1, 300)
+        assertNameIsClear(render(nameless, 204, renderer = first), render(state, 204, renderer = first), "$first")
+    }
+
+    @Test fun `setup never shows a name`() {
+        val state = viewState("not_configured")
+        assertThat(state.vehicleName).isNull()
+        assertThat(tileName(state, CURRENT_RENDERER)).isNull()
     }
 
     /** Position of [view] inside [root], from layout only, so it works without window attachment. */

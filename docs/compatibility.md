@@ -77,6 +77,7 @@ These rest on automated tests only, or on nothing:
   after 30 minutes without a reading, a double tap, and a restart in the middle of a command.
 - On the watch: the always-on display, the bezel, battery use, and TalkBack. Spoken labels
   are set, but nobody has listened to them.
+- The vehicle's name, on the tile and in Details, and the line of the package that provides it.
 - For the Connectivity screen: whether the cellular figure is the kind the
   Excellent-to-Poor zones assume, and what the screen shows while the vehicle is away from
   Wi-Fi or asleep. The screen itself has been used on a Pixel Watch with an R2 on Home

@@ -1,6 +1,7 @@
 package dev.zuba.rivian.data.ha
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import dev.zuba.rivian.domain.ChargeState
 import dev.zuba.rivian.domain.ClosureState
 import dev.zuba.rivian.domain.DistanceUnit
@@ -11,6 +12,7 @@ import dev.zuba.rivian.domain.TempUnit
 import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleHealth
 import dev.zuba.rivian.domain.WifiStatus
+import org.json.JSONObject
 import org.junit.Test
 
 class SnapshotParserTest {
@@ -60,6 +62,7 @@ class SnapshotParserTest {
         assertThat(snapshot.rearState).isNull()
         assertThat(snapshot.preconditioning).isNull()
         assertThat(snapshot.vehicleModel).isNull()
+        assertThat(snapshot.vehicleName).isNull()
         assertThat(listOf(snapshot.chargePowerKw, snapshot.steeringHeat, snapshot.driverSeatHeat, snapshot.alarmSounding, snapshot.softwareVersion))
             .containsExactly(null, null, null, null, null)
     }
@@ -68,7 +71,7 @@ class SnapshotParserTest {
         val rendered = SnapshotParser.parse(Fixtures.RENDERED_R2_PACKAGE)!!
         val planned = SnapshotParser.parse(Fixtures.R2_EXAMPLE)!!
         // The package allows nothing by default. Since the plan was written it also reports
-        // charging power, heat, alarm, software version and connectivity, and can list six
+        // the vehicle's name, charging power, heat, alarm, software version and connectivity, and can list six
         // more actions.
         val added = setOf(
             VehicleAction.STEERING_HEAT_ON, VehicleAction.STEERING_HEAT_OFF, VehicleAction.DRIVER_SEAT_HEAT_ON,
@@ -76,6 +79,7 @@ class SnapshotParserTest {
         )
         assertThat(rendered).isEqualTo(
             planned.copy(
+                vehicleName = "Juniper",
                 allowedActions = emptySet(),
                 supportedActions = planned.supportedActions + added,
                 chargePowerKw = 11.5,
@@ -347,6 +351,43 @@ class SnapshotParserTest {
         assertThat(withLinks.copy(wifiStatus = null, cellDbm = null)).isEqualTo(plain)
         assertThat(withLinks.allowedActions).isEqualTo(plain.allowedActions)
         assertThat(withLinks.supportedActions).isEqualTo(plain.supportedActions)
+    }
+
+    @Test fun `the vehicle's name is one printable line of at most 32, or not reported`() {
+        fun name(json: String) = parse(""""vehicle_name":$json""").vehicleName
+        assertThat(name("\"Juniper\"")).isEqualTo("Juniper")
+        assertThat(name("\"  Pack Mule \"")).isEqualTo("Pack Mule")
+        // A name of only digits arrives from Home Assistant as a number.
+        assertThat(name("5551234")).isEqualTo("5551234")
+        for (missing in listOf("null", "\"\"", "\"   \"", "\"\\n\\t\"", "true", "1.5", "[\"a\"]", "{}")) {
+            assertWithMessage(missing).that(name(missing)).isNull()
+        }
+        // An older package, or an older app's cached reading, has no such field.
+        assertThat(parse(""""schema_version":1,"battery_pct":76""").vehicleName).isNull()
+
+        assertThat(name("\"Pack\\r\\nMule\\u0000\\u2028Two\\u0007\"")).isEqualTo("Pack Mule Two")
+        assertThat(name("\"${"x".repeat(60)}\"")).isEqualTo("x".repeat(32))
+        // The cap falls in the middle of the emoji: it goes whole, and so does the space before it.
+        assertThat(name("\"${"x".repeat(31)}\uD83D\uDE99 y\"")).isEqualTo("x".repeat(31))
+        assertThat(name("\"${"x".repeat(30)} \uD83D\uDE99\"")).isEqualTo("x".repeat(30))
+        assertThat(name("\"${"x".repeat(30)}\uD83D\uDE99 y\"")).isEqualTo("x".repeat(30) + "\uD83D\uDE99")
+    }
+
+    @Test fun `the vehicle's name survives the cache unchanged`() {
+        for (name in listOf("Juniper", "5551234", "x".repeat(31) + "\uD83D\uDE99", "\uD83D\uDE99".repeat(20), "Pack\nMule", "\"quoted\" \\ name")) {
+            val snapshot = SnapshotParser.parse(
+                JSONObject().put("state", "ok").put("attributes", JSONObject().put("vehicle_name", name)).toString(),
+            )!!
+            assertWithMessage(name).that(snapshot.vehicleName).isNotNull()
+            assertWithMessage(name).that(SnapshotParser.parse(SnapshotParser.encode(snapshot))).isEqualTo(snapshot)
+        }
+    }
+
+    @Test fun `the vehicle's name grants nothing and changes no other reading`() {
+        val plain = SnapshotParser.parse(Fixtures.R2_EXAMPLE)!!
+        // Even a name that is also an action's.
+        val named = SnapshotParser.parse(Fixtures.R2_EXAMPLE.replace("\"schema_version\": 1,", "\"schema_version\": 1, \"vehicle_name\": \"unlock\","))!!
+        assertThat(named).isEqualTo(plain.copy(vehicleName = "unlock"))
     }
 
     @Test fun `the cached form round-trips and carries nothing beyond the known fields`() {

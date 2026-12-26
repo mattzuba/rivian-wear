@@ -39,7 +39,10 @@ class RivianTileService : Material3TileService(
         val service: Context = this@RivianTileService
         // Being asked for a tile means one is installed; background reads may run.
         service.container.sync.onTileActive()
-        val model = service.container.tileController.onRequest(requestParams.currentState.lastClickableId)
+        val model = service.container.tileController.onRequest(
+            requestParams.currentState.lastClickableId,
+            requestParams.deviceConfiguration.rendererSchemaVersion,
+        )
         return buildTile(model, service.container.clock.instant(), ComponentName(service, MainActivity::class.java))
     }
 
@@ -60,7 +63,7 @@ internal fun MaterialScope.buildTile(model: TileModel, now: Instant, activity: C
     if (staleAt != null && staleState != null && staleAt.isAfter(now)) {
         timeline.addTimelineEntry(
             TimelineEntry.Builder()
-                .setLayout(Layout.fromLayoutElement(rivianTileLayout(model.state, model.actionIds, model.refreshId, activity, model.accent)))
+                .setLayout(Layout.fromLayoutElement(rivianTileLayout(model.state, model.actionIds, model.refreshId, activity, model.accent, model.name)))
                 .setValidity(
                     TimeInterval.Builder()
                         .setStartMillis(now.toEpochMilli())
@@ -73,13 +76,13 @@ internal fun MaterialScope.buildTile(model: TileModel, now: Instant, activity: C
         // offers no single-tap actions, so it carries no action IDs.
         timeline.addTimelineEntry(
             TimelineEntry.Builder()
-                .setLayout(Layout.fromLayoutElement(rivianTileLayout(staleState, emptyMap(), model.refreshId, activity, model.accent)))
+                .setLayout(Layout.fromLayoutElement(rivianTileLayout(staleState, emptyMap(), model.refreshId, activity, model.accent, model.name)))
                 .build()
         )
     } else {
         timeline.addTimelineEntry(
             TimelineEntry.Builder()
-                .setLayout(Layout.fromLayoutElement(rivianTileLayout(model.state, model.actionIds, model.refreshId, activity, model.accent)))
+                .setLayout(Layout.fromLayoutElement(rivianTileLayout(model.state, model.actionIds, model.refreshId, activity, model.accent, model.name)))
                 .build()
         )
     }

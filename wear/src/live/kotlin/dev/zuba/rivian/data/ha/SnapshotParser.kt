@@ -11,6 +11,7 @@ import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleHealth
 import dev.zuba.rivian.domain.VehicleSnapshot
 import dev.zuba.rivian.domain.WifiStatus
+import dev.zuba.rivian.domain.takeWhole
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONException
@@ -31,6 +32,10 @@ object SnapshotParser {
     /** A Wi-Fi network name is at most 32 bytes. */
     private const val MAX_SSID = 32
     private const val MAX_NAME = 24
+    private const val MAX_VEHICLE_NAME = 32
+
+    /** Control characters and line breaks, which no single line of text can show. */
+    private val UNPRINTABLE = Regex("[\\p{Cc}\\u2028\\u2029]+")
 
     /** Returns null if [body] is not a Home Assistant entity state object at all. */
     fun parse(body: String): VehicleSnapshot? {
@@ -74,6 +79,7 @@ object SnapshotParser {
             schemaVersion = attrs.wholeNumber("schema_version") ?: 0,
             health = health,
             vehicleModel = attrs.text("vehicle_model")?.take(24),
+            vehicleName = attrs.vehicleName(),
             rearKind = rearKind,
             supportedActions = supported,
             allowedActions = allowed,
@@ -114,6 +120,7 @@ object SnapshotParser {
         val attrs = JSONObject()
         attrs.put("schema_version", snapshot.schemaVersion)
         snapshot.vehicleModel?.let { attrs.put("vehicle_model", it) }
+        snapshot.vehicleName?.let { attrs.put("vehicle_name", it) }
         attrs.put("rear_kind", snapshot.rearKind.name.lowercase())
         attrs.put("supported_actions", JSONArray(snapshot.supportedActions.map { it.wire }))
         attrs.put("allowed_actions", JSONArray(snapshot.allowedActions.map { it.wire }))
@@ -217,7 +224,7 @@ object SnapshotParser {
         number(key)?.takeIf { it == Math.floor(it) && it in 0.0..1_000_000.0 }?.toInt()
 
     /**
-     * A name someone else chose, such as a Wi-Fi network. Home Assistant renders a template
+     * A name someone chose, such as a Wi-Fi network or the vehicle. Home Assistant renders a template
      * result made only of digits as a number, so a network called "5551234" arrives as one.
      */
     private fun JSONObject.name(key: String): String? = when (val value = opt(key)) {
@@ -225,6 +232,10 @@ object SnapshotParser {
         is Int, is Long -> value.toString()
         else -> null
     }
+
+    /** One printable line, or null. The cap is this app's own, whatever the package sends. */
+    private fun JSONObject.vehicleName(): String? =
+        name("vehicle_name")?.replace(UNPRINTABLE, " ")?.trim()?.takeWhole(MAX_VEHICLE_NAME)?.trim()?.takeIf { it.isNotEmpty() }
 
     /** Signal strength in dBm: a negative number within what a radio can report. */
     private fun JSONObject.dbm(key: String): Int? = number(key)?.takeIf { it in -150.0..-1.0 }?.roundToInt()

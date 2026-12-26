@@ -1,5 +1,6 @@
 package dev.zuba.rivian.tile
 
+import androidx.wear.protolayout.expression.VersionBuilders.VersionInfo
 import java.time.Duration
 import dev.zuba.rivian.data.TapGrant
 import dev.zuba.rivian.data.TapTokenStore
@@ -28,7 +29,22 @@ data class TileModel(
     val refreshId: String,
     /** Appearance only. It is read after every decision above has been made and changes none of them. */
     val accent: Accent,
+    /** The vehicle's name to draw along the bottom, before any shortening, or null to draw none. See [tileName]. */
+    val name: String?,
 )
+
+/** The first renderer that can draw curved text counterclockwise. */
+private val UPRIGHT_CURVED_TEXT: VersionInfo = VersionInfo.Builder().setMajor(1).setMinor(300).build()
+
+/**
+ * The name the tile shows for [state], if [renderer] can draw it. Along the bottom of the circle
+ * letters stand upright only when drawn counterclockwise; an older renderer ignores that and
+ * would draw them upside down, so there the tile goes without. Details shows the name anyway.
+ *
+ * A request that does not say its renderer's version reads as 1.0, so it gets no name either.
+ */
+internal fun tileName(state: VehicleViewState, renderer: VersionInfo): String? =
+    state.vehicleName?.takeIf { renderer >= UPRIGHT_CURVED_TEXT }
 
 /**
  * The tile's only logic, kept out of the service so it can be tested without a renderer.
@@ -49,7 +65,8 @@ class TileController(
     private val accents: AccentStore,
     private val timeFormatter: () -> ReadTimeFormatter,
 ) {
-    suspend fun onRequest(lastClickableId: String?): TileModel {
+    /** @param renderer the schema version the watch's tile renderer says it supports */
+    suspend fun onRequest(lastClickableId: String?, renderer: VersionInfo): TileModel {
         // A new process may owe follow-up reads for an earlier request. Reads only.
         coordinator.resumeObservation()
         if (!lastClickableId.isNullOrEmpty()) handleClick(lastClickableId)
@@ -80,7 +97,7 @@ class TileController(
         // Every earlier ID stops working here, so an old layout can never act on new state.
         tokens.replaceAll(grants)
 
-        return TileModel(state, staleState, actionIds, REFRESH_PREFIX + refreshToken, accents.accent.first())
+        return TileModel(state, staleState, actionIds, REFRESH_PREFIX + refreshToken, accents.accent.first(), tileName(state, renderer))
     }
 
     private suspend fun handleClick(id: String) {

@@ -40,6 +40,14 @@ template:
           # The app only understands version 1. Do not change this.
           schema_version: 1
 
+          # The vehicle's name as Home Assistant shows it: your own name for the device if you
+          # gave it one, otherwise the integration's. It goes to your watch and nowhere else.
+          # Delete these lines, down to the next comment, to leave it out.
+          vehicle_name: >-
+            {%- set id = 'sensor.CHANGE_ME_battery_state_of_charge' -%}
+            {%- set n = device_name(id) if states[id] is not none else none -%}
+            {{ (n | string | trim)[:32] if n else none }}
+
           # The model the Rivian integration recorded for this vehicle's device: "R2", "R1S"
           # or "R1T". Never the car's name. Anything else is "not reported".
           vehicle_model: >-

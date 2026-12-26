@@ -4,6 +4,7 @@ import android.content.ComponentName
 import androidx.annotation.DrawableRes
 import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.ColorBuilders.ColorProp
+import androidx.wear.protolayout.DeviceParametersBuilders.DeviceParameters
 import androidx.wear.protolayout.DimensionBuilders
 import androidx.wear.protolayout.DimensionBuilders.DegreesProp
 import androidx.wear.protolayout.DimensionBuilders.DpProp
@@ -68,6 +69,9 @@ internal const val RING_THICKNESS_DP = 5f
 internal const val RING_INSET_DP = 2f
 internal const val TAP_TARGET_DP = 48f
 
+internal val DeviceParameters.isLargeScreen: Boolean get() = screenWidthDp >= 225
+internal val DeviceParameters.hasLargeFont: Boolean get() = fontScale > 1.1f
+
 @DrawableRes
 internal fun ControlIcon.drawable(): Int = when (this) {
     ControlIcon.CLIMATE_OFF -> R.drawable.ic_climate_off
@@ -97,6 +101,7 @@ internal fun ControlIcon.drawable(): Int = when (this) {
  * @param refreshId one-use click ID for the footer refresh, or null to leave the footer inert
  * @param activity the app's only exported activity, opened with a navigation hint
  * @param accent the color of the ring, of a running control and of the setup button
+ * @param name the vehicle's name to draw along the bottom, or null for none, from [tileName]
  */
 fun MaterialScope.rivianTileLayout(
     state: VehicleViewState,
@@ -104,13 +109,15 @@ fun MaterialScope.rivianTileLayout(
     refreshId: String?,
     activity: ComponentName,
     accent: Accent,
+    name: String?,
 ): LayoutElement {
     val content =
         if (state.needsSetup) setupContent(state, activity, accent)
         else vehicleContent(state, actionIds, refreshId, activity, accent)
+    // The name comes before the content, so nothing in it can cover a tap target.
+    val layers = listOfNotNull(batteryRing(state.ringFraction, accent), name?.let { curvedName(it) }, content)
     return box(
-        batteryRing(state.ringFraction, accent),
-        content,
+        *layers.toTypedArray(),
         width = expand(),
         height = expand(),
         horizontalAlignment = LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER,
@@ -160,8 +167,8 @@ private fun MaterialScope.vehicleContent(
     activity: ComponentName,
     accent: Accent,
 ): LayoutElement {
-    val largeScreen = deviceConfiguration.screenWidthDp >= 225
-    val largeFont = deviceConfiguration.fontScale > 1.1f
+    val largeScreen = deviceConfiguration.isLargeScreen
+    val largeFont = deviceConfiguration.hasLargeFont
     val openDetails = clickable(action = launch(activity, NavHint.DEST_DETAILS), id = "details")
 
     // The headline is the largest type on the tile. With large system fonts, step the style
@@ -287,7 +294,7 @@ private fun MaterialScope.footer(state: VehicleViewState, refreshId: String?): L
         text(
             text = state.lastReadText.layoutString,
             // A dated read is the widest footer; with large system fonts it takes the smallest style.
-            typography = if (deviceConfiguration.fontScale > 1.1f && state.lastReadText.length > 9) Typography.BODY_EXTRA_SMALL else Typography.LABEL_SMALL,
+            typography = if (deviceConfiguration.hasLargeFont && state.lastReadText.length > 9) Typography.BODY_EXTRA_SMALL else Typography.LABEL_SMALL,
             color = color.argb,
             maxLines = 1,
         ),

@@ -33,7 +33,7 @@ COMMANDS = ["climate_start", "climate_stop", "lock", "unlock",
 
 # Exactly what the app reads. Anything else in the snapshot would be ignored by it.
 ATTRIBUTES = {
-    "schema_version", "vehicle_model", "rear_kind", "supported_actions", "allowed_actions",
+    "schema_version", "vehicle_name", "vehicle_model", "rear_kind", "supported_actions", "allowed_actions",
     "battery_pct", "range_value", "range_unit", "lock_state", "rear_state", "frunk_state",
     "charge_state", "charge_limit_pct", "charge_minutes_left", "charge_power_kw", "cabin_temp",
     "target_temp", "temp_unit", "preconditioning", "steering_heat", "driver_seat_heat",
@@ -95,14 +95,16 @@ def compiled(text):
 class FakeHa:
     """entities: {entity_id: state} or {entity_id: (state, {attribute: value})}.
 
-    device: the attributes of the one device every existing entity belongs to.
+    device: the attributes of the one device every existing entity belongs to. "name_by_user" is
+    the name its owner gave it in Home Assistant, which wins over the integration's "name".
     """
 
     def __init__(self, entities, device=None):
         self.entities = {k: v if isinstance(v, tuple) else (v, {}) for k, v in entities.items()}
         self.device = device or {}
         self.helpers = dict(states=States(self.entities), state_attr=self.state_attr,
-                            is_state=self.is_state, is_number=is_number, device_attr=self.device_attr)
+                            is_state=self.is_state, is_number=is_number, device_attr=self.device_attr,
+                            device_name=self.device_name)
 
     def template(self, text, **variables):
         return native(compiled(text).render(**self.helpers, **variables))
@@ -115,6 +117,9 @@ class FakeHa:
 
     def device_attr(self, entity_id, name):
         return self.device.get(name) if entity_id in self.entities else None
+
+    def device_name(self, entity_id):
+        return self.device_attr(entity_id, "name_by_user") or self.device_attr(entity_id, "name")
 
     def is_state(self, entity_id, state):
         return entity_id in self.entities and self.states(entity_id) == state
@@ -140,7 +145,7 @@ def mapped(text, prefix="car", allowed=None):
     return text.replace("CHANGE_ME", prefix)
 
 
-R2_DEVICE = {"model": "R2"}
+R2_DEVICE = {"model": "R2", "name": "Juniper"}
 
 R2_ENTITIES = {
     "binary_sensor.car_vehicle_updates": "off",
@@ -500,7 +505,7 @@ def main():
     check("untouched allowed", attrs["allowed_actions"], [])
     check("untouched schema", attrs["schema_version"], 1)
     check("untouched rear kind", attrs["rear_kind"], "none")
-    for key in ("vehicle_model", "battery_pct", "range_value", "range_unit", "rear_state", "charge_limit_pct", "charge_minutes_left",
+    for key in ("vehicle_name", "vehicle_model", "battery_pct", "range_value", "range_unit", "rear_state", "charge_limit_pct", "charge_minutes_left",
                 "charge_power_kw", "cabin_temp", "temp_unit", "target_temp", "preconditioning", "steering_heat",
                 "driver_seat_heat", "alarm_sounding", "software_version", "no_updates_since") + CONNECTIVITY:
         check(f"untouched {key}", attrs[key], None)
@@ -512,7 +517,7 @@ def main():
     r2 = render(r2_text, R2_ENTITIES)
     check("r2 state", r2["state"], "ok")
     expected = {
-        "schema_version": 1, "vehicle_model": "R2", "rear_kind": "liftgate", "supported_actions": R2_ACTIONS,
+        "schema_version": 1, "vehicle_name": "Juniper", "vehicle_model": "R2", "rear_kind": "liftgate", "supported_actions": R2_ACTIONS,
         "allowed_actions": [], "battery_pct": 76.0, "range_value": 218.0, "range_unit": "mi",
         "lock_state": "locked", "rear_state": "closed", "frunk_state": "open", "charge_state": "charging",
         "charge_limit_pct": 80.0, "charge_minutes_left": 42.0, "charge_power_kw": 11.5, "cabin_temp": 104.0,
@@ -526,6 +531,21 @@ def main():
 
     def one(key, text=r2_text, device=R2_DEVICE, **changes):
         return render(text, with_states(**changes), device)["attributes"][key]
+
+    # ---- Name ----
+    for raw, name in (("Juniper", "Juniper"), ("  Pack Mule ", "Pack Mule"), ("R2", "R2"), ("76%", "76%"),
+                      # Only digits: Home Assistant makes it a number, and the app accepts that.
+                      ("5551234", 5551234), (5551234, 5551234),
+                      (None, None), ("", None), ("   ", ""), ("x" * 60, "x" * 32)):
+        check(f"name {raw!r}", one("vehicle_name", device={"model": "R2", "name": raw}), name)
+    check("name given in Home Assistant wins", one("vehicle_name", device=dict(R2_DEVICE, name_by_user="Pack Mule")), "Pack Mule")
+    check("name without a device", one("vehicle_name", device={}), None)
+    no_battery = {k: v for k, v in R2_ENTITIES.items() if k != "sensor.car_battery_state_of_charge"}
+    check("name without the entity", render(r2_text, no_battery)["attributes"]["vehicle_name"], None)
+    # Deleting the lines, as the comment above them offers, leaves a package that works as before.
+    without_name = re.sub(r"          vehicle_name: >-\n(            .*\n)+", "", r2_text)
+    check("name lines deleted", render(without_name, R2_ENTITIES)["attributes"],
+          {k: v for k, v in r2["attributes"].items() if k != "vehicle_name"})
 
     # ---- Model, and what follows from it ----
     for raw, model, kind in (("R2", "R2", "liftgate"), ("R1S", "R1S", "liftgate"), ("R1T", "R1T", "tailgate"),

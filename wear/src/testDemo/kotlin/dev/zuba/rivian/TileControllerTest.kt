@@ -3,6 +3,8 @@ package dev.zuba.rivian
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.wear.protolayout.DeviceParametersBuilders.DeviceParameters
+import androidx.wear.protolayout.expression.VersionBuilders.VersionInfo
 import com.google.common.truth.Truth.assertThat
 import dev.zuba.rivian.data.DataStoreAccentStore
 import dev.zuba.rivian.data.DataStoreTapTokenStore
@@ -22,6 +24,7 @@ import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.testing.SchedulerClock
 import dev.zuba.rivian.testing.UTC_FORMATTER
 import dev.zuba.rivian.tile.TileController
+import dev.zuba.rivian.tile.TileModel
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -31,6 +34,12 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+
+/** The version a current watch reports. */
+private val CURRENT_RENDERER: VersionInfo = VersionInfo.Builder().setMajor(1).setMinor(600).build()
+
+/** A request from a current watch. The tests that care about the renderer name it themselves. */
+private suspend fun TileController.onRequest(lastClickableId: String?): TileModel = onRequest(lastClickableId, CURRENT_RENDERER)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TileControllerTest {
@@ -192,6 +201,38 @@ class TileControllerTest {
         // Choosing a color then must not throw either, whether or not it can be kept.
         store.set(Accent.STORM_BLUE)
         assertThat(rig.sent).isEmpty()
+    }
+
+    // ---- The vehicle's name: appearance only ----
+
+    @Test fun `the name is drawn only by a renderer that can draw it upright, and decides nothing`() = runTest {
+        fun version(major: Int, minor: Int) = VersionInfo.Builder().setMajor(major).setMinor(minor).build()
+        // What a request that leaves the version out reads as.
+        val unstated = DeviceParameters.Builder().build().rendererSchemaVersion
+        val rig = Rig(this, "r2_unlocked")
+        val current = rig.tile.onRequest(null)
+        assertThat(current.name).isEqualTo("Juniper")
+
+        for (new in listOf(version(1, 300), version(1, 520), version(2, 0))) {
+            assertThat(rig.tile.onRequest(null, new).name).isEqualTo("Juniper")
+        }
+        for (old in listOf(unstated, version(1, 0), version(1, 200), version(1, 299))) {
+            val model = rig.tile.onRequest(null, old)
+            assertThat(model.name).isNull()
+            // Only the drawing differs: the same state, with the name for Details, and the same controls.
+            assertThat(model.state).isEqualTo(current.state)
+            assertThat(model.actionIds.keys).isEqualTo(current.actionIds.keys)
+        }
+        assertThat(rig.sent).isEmpty()
+    }
+
+    @Test fun `the name stays on the stale fallback, and there is none without one or before setup`() = runTest {
+        val model = Rig(this, "r2_unlocked").tile.onRequest(null)
+        // One name serves both layouts of the timeline.
+        assertThat(model.staleState!!.vehicleName).isEqualTo(model.name)
+        for (scenario in listOf("name_none", "missing_package", "not_configured")) {
+            assertThat(Rig(this, scenario).tile.onRequest(null).name).isNull()
+        }
     }
 
     @Test fun `unlock and cargo actions are never single-tap on the tile`() = runTest {
