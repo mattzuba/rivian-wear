@@ -47,6 +47,8 @@ data class ConnectivityUi(
  */
 data class VehicleViewState(
     val needsSetup: Boolean,
+    /** What the owner calls the vehicle, whole. Null when nothing reported a name: then nothing is shown in its place. */
+    val vehicleName: String? = null,
     /** 0..1 for the battery ring, or null for "unknown": draw the empty track only. */
     val ringFraction: Float?,
     val headline: String,
@@ -142,6 +144,8 @@ object ViewStateReducer {
         val status = statusLine(data, command, readIsOld)
         val lastRead = readAt?.let { timeFormatter.format(it, now) } ?: "No data yet"
 
+        val name = snapshot?.vehicleName?.takeIf { it.isNotBlank() }
+
         val controlsNote = when {
             controls.isEmpty() -> null
             !deviceSecure -> "Set a screen lock on this watch and unlock it to use controls."
@@ -151,6 +155,7 @@ object ViewStateReducer {
 
         return VehicleViewState(
             needsSetup = false,
+            vehicleName = name,
             ringFraction = battery?.let { it / 100f },
             headline = headline,
             status = status,
@@ -163,7 +168,7 @@ object ViewStateReducer {
             controlsNote = controlsNote,
             staleAt = readAt?.takeIf { !readIsOld }?.plus(STALE_AFTER),
             contentDescription = buildString {
-                append("Rivian. ")
+                append(name ?: "Rivian").append(". ")
                 append(if (battery != null) "Battery $battery percent" else "Battery unknown")
                 if (range != null) append(", range $range")
                 append(". ").append(status.text).append(". ")
@@ -265,6 +270,7 @@ object ViewStateReducer {
         if (s.chargeState == ChargeState.CHARGING) {
             s.chargeMinutesLeft?.takeIf { it > 0 }?.let { add(DetailRow("Time left", formatMinutes(it))) }
         }
+        s.vehicleName?.takeIf { it.isNotBlank() }?.let { add(DetailRow("Name", it)) }
         s.vehicleModel?.takeIf { it.isNotBlank() }?.let { add(DetailRow("Model", it)) }
         s.softwareVersion?.takeIf { it.isNotBlank() }?.let { add(DetailRow("Software", it)) }
     }

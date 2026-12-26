@@ -77,6 +77,8 @@ data class VehicleSnapshot(
     val schemaVersion: Int = SUPPORTED_SCHEMA_VERSION,
     val health: VehicleHealth = VehicleHealth.OK,
     val vehicleModel: String? = null,
+    /** What the owner calls the vehicle, as Home Assistant has it. Shown on the watch only; never logged. */
+    val vehicleName: String? = null,
     val rearKind: RearKind = RearKind.NONE,
     val supportedActions: Set<VehicleAction> = emptySet(),
     val allowedActions: Set<VehicleAction> = emptySet(),

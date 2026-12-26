@@ -5,7 +5,7 @@ with climate and lock controls one tap away. It reads everything from your own
 [Home Assistant](https://www.home-assistant.io/); nothing goes to anyone else's server.
 
 <p align="center">
-  <img src="docs/images/tile-charging.png" width="300" alt="The tile on a round watch: 62%, 178 miles, locked, charging at 11.5 kW, with climate and lock buttons">
+  <img src="docs/images/tile-charging.png" width="300" alt="The tile on a round watch: 62%, 178 miles, locked, charging at 11.5 kW, with climate and lock buttons and the vehicle's name, Juniper, curved along the bottom">
 </p>
 
 > **Unofficial.** This project is not affiliated with or endorsed by Rivian, Google or Home
@@ -23,8 +23,8 @@ with climate and lock controls one tap away. It reads everything from your own
 
 **The tile** is one full screen: a ring for the battery's state of charge, the percentage and
 range, whether the vehicle is locked, and the charging speed while charging. Two buttons
-start or stop climate and lock or unlock. The time of the last update from Home Assistant is at the bottom; tap
-it to update again.
+start or stop climate and lock or unlock. The time of the last update from Home Assistant is below them; tap
+it to update again. Your vehicle's name, as Home Assistant has it, curves along the bottom.
 
 **Details**, opened by tapping the charge/range estimates, adds cabin temperature, charge limit, what is
 open, the vehicle's software version, and the rest of the controls. From there, **Connectivity**
@@ -105,6 +105,9 @@ is checked.
 
 - The ring is the battery's real state of charge, clockwise from the top. 80% is four fifths
   of the circle whatever the charge limit is.
+- The vehicle's name is optional, and a long one is shortened on the tile.
+  [The setup guide](docs/home-assistant-setup.md#the-vehicles-name) says how to change it or
+  leave it out. Remember that it shows in screenshots.
 - A button shows the state Home Assistant last reported. It changes when a later update
   shows the new state, not when you tap.
 - After a tap the tile shows the action in progress ("Locking…"), then the result. A

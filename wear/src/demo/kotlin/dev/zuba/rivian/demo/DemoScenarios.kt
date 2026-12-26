@@ -63,6 +63,7 @@ object DemoScenarios {
 
     private val r2 = VehicleSnapshot(
         vehicleModel = "R2",
+        vehicleName = "Juniper",
         rearKind = RearKind.LIFTGATE,
         supportedActions = R2_ACTIONS,
         batteryPct = 76,
@@ -90,9 +91,10 @@ object DemoScenarios {
         cellMode = "LTE",
         cellDbm = -97,
     )
-    private val r1s = r2.copy(vehicleModel = "R1S", supportedActions = R1S_ACTIONS, batteryPct = 68, rangeValue = 241, cabinTemp = 78)
+    private val r1s = r2.copy(vehicleModel = "R1S", vehicleName = "Basecamp", supportedActions = R1S_ACTIONS, batteryPct = 68, rangeValue = 241, cabinTemp = 78)
     private val r1t = r2.copy(
         vehicleModel = "R1T",
+        vehicleName = "Pack Mule",
         rearKind = RearKind.TAILGATE,
         supportedActions = R1T_ACTIONS,
         batteryPct = 71,
@@ -170,6 +172,9 @@ object DemoScenarios {
             "metric", "Vehicles", "R2 in km and °C",
             snapshot = r2.copy(rangeValue = 351, rangeUnit = DistanceUnit.KILOMETERS, cabinTemp = 40, targetTemp = 22, tempUnit = TempUnit.CELSIUS),
         ),
+
+        DemoScenario("name_long", "Vehicles", "Long vehicle name", snapshot = r2.copy(vehicleName = "Juniper the Wandering Wagon")),
+        DemoScenario("name_none", "Vehicles", "No vehicle name", snapshot = r2.copy(vehicleName = null)),
 
         // Trouble
         DemoScenario("stale_vehicle", "Trouble", "Vehicle data stale", snapshot = r2.copy(health = VehicleHealth.STALE)),

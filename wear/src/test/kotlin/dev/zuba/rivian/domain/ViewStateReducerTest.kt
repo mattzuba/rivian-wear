@@ -229,6 +229,46 @@ class ViewStateReducerTest {
         assertThat(stale.status).isEqualTo(StatusLine("Vehicle data stale", warning = true))
     }
 
+    @Test fun `the vehicle's name is shown when reported, first in details beside the model and first when spoken`() {
+        val state = reduce(fresh(r2().copy(vehicleName = "Juniper")))
+        assertThat(state.vehicleName).isEqualTo("Juniper")
+        val labels = state.details.map { it.label }
+        assertThat(state.details).contains(DetailRow("Name", "Juniper"))
+        assertThat(labels.indexOf("Name")).isEqualTo(labels.indexOf("Model") - 1)
+        assertThat(state.contentDescription).startsWith("Juniper. Battery 76 percent")
+    }
+
+    @Test fun `with no name, or a blank one, every screen is as it was`() {
+        for (name in listOf(null, "", "  ")) {
+            val state = reduce(fresh(r2().copy(vehicleName = name)))
+            assertThat(state.vehicleName).isNull()
+            assertThat(state.details.map { it.label }).doesNotContain("Name")
+            assertThat(state.contentDescription).startsWith("Rivian. Battery 76 percent")
+        }
+    }
+
+    @Test fun `the name stays under every warning and is gone once nothing is set up`() {
+        val named = r2().copy(vehicleName = "Juniper")
+        for (issue in ReadIssue.entries) assertThat(reduce(fresh(named, issue)).vehicleName).isEqualTo("Juniper")
+        assertThat(reduce(fresh(named, age = Duration.ofHours(49))).vehicleName).isEqualTo("Juniper")
+        assertThat(reduce(fresh(named.copy(health = VehicleHealth.STALE))).vehicleName).isEqualTo("Juniper")
+        assertThat(reduce(fresh(null, ReadIssue.MISSING_PACKAGE)).vehicleName).isNull()
+        // Even if a reading were left behind.
+        assertThat(reduce(fresh(named).copy(setup = SetupState.NOT_CONFIGURED)).vehicleName).isNull()
+        assertThat(reduce(VehicleData()).contentDescription).startsWith("Rivian. Not set up")
+    }
+
+    @Test fun `the name changes no control and nothing else on any screen`() {
+        fun rest(state: VehicleViewState) = state.copy(
+            vehicleName = null,
+            details = state.details.filter { it.label != "Name" },
+            contentDescription = state.contentDescription.replace("Juniper", "Rivian"),
+        )
+        for (snapshot in listOf(r2(), r2Comfort(), r2(lock = LockState.UNLOCKED))) {
+            assertThat(rest(reduce(fresh(snapshot.copy(vehicleName = "Juniper"))))).isEqualTo(reduce(fresh(snapshot)))
+        }
+    }
+
     @Test fun `the software version is a details row only when reported`() {
         assertThat(reduce(fresh(r2().copy(softwareVersion = "2026.46.0"))).details).contains(DetailRow("Software", "2026.46.0"))
         assertThat(reduce(fresh(r2())).details.map { it.label }).doesNotContain("Software")

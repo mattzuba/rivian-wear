@@ -18,6 +18,7 @@ import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleData
 import dev.zuba.rivian.domain.ViewStateReducer
 import dev.zuba.rivian.tile.rivianTileLayout
+import dev.zuba.rivian.tile.tileName
 import dev.zuba.rivian.ui.MainActivity
 import java.time.Instant
 import java.time.ZoneOffset
@@ -45,7 +46,8 @@ private fun preview(context: Context, scenarioId: String, command: CommandStatus
     return TilePreviewData(onTileResourceRequest = { scope.collectResources() }) { request ->
         val actionIds = state.tileControls.filter { it.press is Press.OneTap }.associate { it.id to "a:preview" }
         val layout = materialScopeWithResources(context, scope, request.deviceConfiguration, allowDynamicTheme = false) {
-            rivianTileLayout(state, actionIds, "r:preview", ComponentName(context, MainActivity::class.java), Accent.DEFAULT)
+            rivianTileLayout(state, actionIds, "r:preview", ComponentName(context, MainActivity::class.java), Accent.DEFAULT,
+                tileName(state, request.deviceConfiguration.rendererSchemaVersion))
         }
         Tile.Builder().setTileTimeline(Timeline.fromLayoutElement(layout)).build()
     }
