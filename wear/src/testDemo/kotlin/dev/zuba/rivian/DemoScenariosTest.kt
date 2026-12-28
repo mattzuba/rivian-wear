@@ -7,6 +7,7 @@ import dev.zuba.rivian.demo.DemoScenarios
 import dev.zuba.rivian.demo.DemoSettings
 import dev.zuba.rivian.demo.DemoSignIn
 import dev.zuba.rivian.demo.InMemoryDemoSettingsStore
+import dev.zuba.rivian.domain.BodyShape
 import dev.zuba.rivian.domain.CommandStatus
 import dev.zuba.rivian.domain.ControlId
 import dev.zuba.rivian.domain.Press
@@ -95,6 +96,18 @@ class DemoScenariosTest {
         assertThat(state.headline).isEqualTo("64% · 190 mi")
         assertThat(state.offered()).isEmpty()
         assertThat(state.status.text).isEqualTo("Locked")
+    }
+
+    @Test fun `the tire scenarios cover each thing the button can say, and every model has tires`() = runTest {
+        suspend fun summary(id: String) = view(id).tires?.summary
+        for (id in listOf("r2_parked_hot", "r1s_gen1", "r1t_gen1", "tires_bar")) assertWithMessage(id).that(summary(id)).isEqualTo("All OK")
+        assertThat(summary("tires_warning")).isEqualTo("Rear left · Check now")
+        assertThat(summary("tires_puncture")).isEqualTo("Front right · Puncture")
+        assertThat(view("tires_bar").tires!!.title).isEqualTo("Tires · bar")
+        assertThat(view("tires_none").tires).isNull()
+        assertThat(view("telemetry_only").tires).isNull()
+        assertThat(view("r1t_gen1").tires!!.body).isEqualTo(BodyShape.PICKUP)
+        assertThat(view("r1s_gen1").tires!!.body).isEqualTo(BodyShape.SUV)
     }
 
     @Test fun `trouble scenarios offer no actions`() = runTest {

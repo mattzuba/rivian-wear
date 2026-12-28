@@ -139,7 +139,8 @@ replaces the other.
 The demo test run writes the tile previews: every demo scenario at 204 dp and 228 dp (the
 41 mm and 45 mm Pixel Watch), a contact sheet for each size, a large-font sheet, and a sheet
 of short and long vehicle names. Look at the contact sheets after any change to the tile
-layout. Android Studio also shows live tile previews from
+layout. The same folder gets the Tires screen (`tires-screen_…`) and its button in Details
+(`tires-button_…`) at several sizes and font scales. Android Studio also shows live tile previews from
 [TilePreviews.kt](../wear/src/demo/kotlin/dev/zuba/rivian/demo/TilePreviews.kt).
 
 ## Try the demo in an emulator
@@ -173,9 +174,10 @@ Using the demo:
   then **Sign in on phone** imitates the phone hand-off with a short delay. No browser opens.
 - Tap the readings at the top of the tile to open Details. All controls are there, along with
   **Settings**.
-- **Settings › Demo scenarios** switches between 44 made-up situations: each vehicle, a long
+- **Settings › Demo scenarios** switches between 48 made-up situations: each vehicle, a long
   vehicle name and none, every battery level the ring must draw, every liftgate and frunk
-  state, connectivity present, away from Wi-Fi and not reported, and each kind of trouble
+  state, connectivity present, away from Wi-Fi and not reported, tire pressures with a warning,
+  with a puncture and a tire missing, in bar and not reported, and each kind of trouble
   (stale data, Home Assistant offline, sign-in expired, command not confirmed and so on). It
   also switches between a locked and an unlocked watch, and sets how the imitated sign-in ends.
 - Demo commands take effect after a realistic delay, so "Starting climate…" and "Locking…"

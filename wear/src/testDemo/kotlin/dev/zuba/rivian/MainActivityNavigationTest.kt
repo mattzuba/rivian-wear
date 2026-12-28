@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -77,6 +78,7 @@ class MainActivityNavigationTest {
             intent("details", "LOCK", "command" to "lock", "action" to "unlock", "confirmed" to "true"),
             intent("frunk_close"),
             intent("connectivity"),
+            intent("tires"),
             intent("accent"),
             intent("settings"),
         )
@@ -225,6 +227,95 @@ class MainActivityNavigationTest {
             // Rows that exist only on the connectivity screen.
             compose.onNodeWithText("Network type").assertDoesNotExist()
             compose.onNodeWithText("Link speed").assertDoesNotExist()
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `tires opens from details, shows four figures, and goes back to details`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use { scenario ->
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            scrollTo("Tires")
+            compose.onNodeWithText("All OK").assertExists()
+            compose.onNodeWithText("Tires").performClick()
+
+            waitFor("the tire screen") { compose.onAllNodesWithText("Tires · psi").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Demo data").assertDoesNotExist()
+            compose.onNodeWithText("Settings").assertDoesNotExist()
+            // One node per tire, spoken as one phrase.
+            for (tire in listOf("Front left, 42 psi", "Front right, 42 psi", "Rear left, 43 psi", "Rear right, 43 psi")) {
+                compose.onNodeWithContentDescription(tire).assertExists()
+            }
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            waitFor("details to return") { compose.onAllNodesWithText("All OK").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Tires · psi").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Front left, 42 psi").assertDoesNotExist()
+            assertThat(scenario.state).isEqualTo(Lifecycle.State.RESUMED)
+        }
+        // Looking is all the screen does.
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `a warning from the vehicle is on the tires button and on the tire`() {
+        runBlocking { backend.selectScenario("tires_puncture") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            scrollTo("Tires")
+            compose.onNodeWithText("Front right · Puncture").assertExists()
+            compose.onNodeWithText("Tires").performClick()
+            waitFor("the tire screen") { compose.onAllNodesWithText("Tires · psi").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Front right, 12 psi, puncture").assertExists()
+            compose.onNodeWithContentDescription("Rear left, pressure not reported").assertExists()
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `the tires button is right under the controls, before the detail rows`() {
+        for ((id, lastControl) in listOf("r2_parked_hot" to "Alarm · Off", "tires_warning" to "Alarm · Off")) {
+            runBlocking { backend.selectScenario(id) }
+            ActivityScenario.launch<MainActivity>(intent("details")).use {
+                waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+                scrollTo("Cabin")
+                fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+                assertThat(top("Tires")).isGreaterThan(top(lastControl))
+                assertThat(top("Tires")).isLessThan(top("Cabin"))
+            }
+        }
+    }
+
+    @Test fun `the open tire screen says so when the vehicle stops reporting tires`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            scrollTo("Tires")
+            compose.onNodeWithText("Tires").performClick()
+            waitFor("the tire screen") { compose.onAllNodesWithText("Tires · psi").fetchSemanticsNodes().isNotEmpty() }
+            runBlocking { backend.selectScenario("tires_none") }
+            waitFor("the note") { compose.onAllNodesWithText("Not reported").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Tires · psi").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Front left, 42 psi").assertDoesNotExist()
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `with no tires reported details has no tires button`() {
+        runBlocking { backend.selectScenario("tires_none") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            // The rows on both sides of its place are there, and it is not between them.
+            scrollTo("Cabin")
+            compose.onNodeWithText("Alarm · Off").assertExists()
+            compose.onNodeWithText("Tires").assertDoesNotExist()
+        }
+    }
+
+    @Test fun `an intent from outside cannot open the tire screen`() {
+        runBlocking { backend.selectScenario("tires_warning") }
+        ActivityScenario.launch<MainActivity>(intent("tires")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Tires · psi").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Rear left, 36 psi, check now").assertDoesNotExist()
         }
         assertThat(backend.sentCommands.value).isEmpty()
     }

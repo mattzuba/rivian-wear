@@ -5,9 +5,12 @@ import dev.zuba.rivian.domain.ClosureState
 import dev.zuba.rivian.domain.DistanceUnit
 import dev.zuba.rivian.domain.HeatLevel
 import dev.zuba.rivian.domain.LockState
+import dev.zuba.rivian.domain.PressureUnit
 import dev.zuba.rivian.domain.ReadIssue
 import dev.zuba.rivian.domain.RearKind
 import dev.zuba.rivian.domain.TempUnit
+import dev.zuba.rivian.domain.TirePosition
+import dev.zuba.rivian.domain.TireStatus
 import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleAction.ALARM_OFF
 import dev.zuba.rivian.domain.VehicleAction.ALARM_ON
@@ -61,6 +64,11 @@ object DemoScenarios {
     private val R1S_ACTIONS = R2_ACTIONS
     private val R1T_ACTIONS = setOf(CLIMATE_START, CLIMATE_STOP, LOCK, UNLOCK, TAILGATE_DROP, FRUNK_OPEN) + COMFORT_ACTIONS
 
+    private fun tirePressures(frontLeft: Double, frontRight: Double, rearLeft: Double, rearRight: Double) = mapOf(
+        TirePosition.FRONT_LEFT to frontLeft, TirePosition.FRONT_RIGHT to frontRight,
+        TirePosition.REAR_LEFT to rearLeft, TirePosition.REAR_RIGHT to rearRight,
+    )
+
     private val r2 = VehicleSnapshot(
         vehicleModel = "R2",
         vehicleName = "Juniper",
@@ -90,6 +98,9 @@ object DemoScenarios {
         cellCarrier = "Demo Mobile",
         cellMode = "LTE",
         cellDbm = -97,
+        tireUnit = PressureUnit.PSI,
+        tirePressures = tirePressures(42.3, 42.0, 43.1, 42.8),
+        tireStatuses = TirePosition.entries.associateWith { TireStatus.OK },
     )
     private val r1s = r2.copy(vehicleModel = "R1S", vehicleName = "Basecamp", supportedActions = R1S_ACTIONS, batteryPct = 68, rangeValue = 241, cabinTemp = 78)
     private val r1t = r2.copy(
@@ -220,6 +231,30 @@ object DemoScenarios {
         DemoScenario(
             "conn_none", "Connectivity", "Connectivity not reported",
             snapshot = r2.copy(wifiStatus = null, wifiSsid = null, wifiDbm = null, wifiMhz = null, wifiMbps = null, cellCarrier = null, cellMode = null, cellDbm = null),
+        ),
+
+        // Tires
+        DemoScenario(
+            "tires_warning", "Tires", "One tire: check now",
+            snapshot = r2.copy(
+                tirePressures = tirePressures(42.3, 42.0, 36.2, 42.8),
+                tireStatuses = r2.tireStatuses + (TirePosition.REAR_LEFT to TireStatus.WARNING_HARD),
+            ),
+        ),
+        DemoScenario(
+            "tires_puncture", "Tires", "Puncture, one tire missing",
+            snapshot = r2.copy(
+                tirePressures = tirePressures(42.3, 11.6, 43.1, 42.8) - TirePosition.REAR_LEFT,
+                tireStatuses = r2.tireStatuses - TirePosition.REAR_LEFT + (TirePosition.FRONT_RIGHT to TireStatus.WARNING_PUNCTURE),
+            ),
+        ),
+        DemoScenario(
+            "tires_bar", "Tires", "Tire pressure in bar",
+            snapshot = r2.copy(tireUnit = PressureUnit.BAR, tirePressures = tirePressures(2.92, 2.9, 2.97, 2.95)),
+        ),
+        DemoScenario(
+            "tires_none", "Tires", "Tires not reported",
+            snapshot = r2.copy(tireUnit = null, tirePressures = emptyMap(), tireStatuses = emptyMap()),
         ),
     )
 

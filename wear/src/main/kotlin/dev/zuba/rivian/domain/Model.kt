@@ -35,6 +35,43 @@ enum class WifiStatus(val wire: String) {
     }
 }
 
+/** The four tires, in the order they are listed. The wire names are part of the snapshot's field names. */
+enum class TirePosition(val wire: String) {
+    FRONT_LEFT("front_left"),
+    FRONT_RIGHT("front_right"),
+    REAR_LEFT("rear_left"),
+    REAR_RIGHT("rear_right"),
+}
+
+/** The unit Home Assistant shows tire pressure in, with the highest figure that is a reading: 6 bar. */
+enum class PressureUnit(val label: String, private val max: Double) {
+    PSI("psi", 87.1),
+    BAR("bar", 6.0),
+    KPA("kPa", 600.0);
+
+    /** The vehicle sends an impossible pressure when it has none. Zero is possible: it can be a flat tire. */
+    fun holds(pressure: Double): Boolean = pressure in 0.0..max
+
+    companion object {
+        fun fromWire(wire: String): PressureUnit? = entries.firstOrNull { it.label == wire }
+    }
+}
+
+/**
+ * The vehicle's own verdict on one tire. The wire names are the Rivian integration's; anything
+ * else is "not reported". In order of urgency, the most urgent last.
+ */
+enum class TireStatus(val wire: String) {
+    OK("ok"),
+    WARNING_SOFT("warning_soft"),
+    WARNING_HARD("warning_hard"),
+    WARNING_PUNCTURE("warning_puncture");
+
+    companion object {
+        fun fromWire(wire: String): TireStatus? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
 /** Update health reported by the Home Assistant snapshot sensor, not by this app. */
 enum class VehicleHealth { OK, STALE, UNKNOWN }
 
@@ -115,6 +152,11 @@ data class VehicleSnapshot(
     /** The cellular network type as the vehicle names it, e.g. "LTE". */
     val cellMode: String? = null,
     val cellDbm: Int? = null,
+    // Tires, as the vehicle last reported them. All optional. A tire missing from a map was not
+    // reported; it is never taken as zero or as OK.
+    val tireUnit: PressureUnit? = null,
+    val tirePressures: Map<TirePosition, Double> = emptyMap(),
+    val tireStatuses: Map<TirePosition, TireStatus> = emptyMap(),
 ) {
     val schemaSupported: Boolean get() = schemaVersion == SUPPORTED_SCHEMA_VERSION
 }

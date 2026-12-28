@@ -41,6 +41,36 @@ data class ConnectivityUi(
     val cellular: List<DetailRow>,
 )
 
+/** Which outline the tire screen draws. */
+enum class BodyShape { SUV, PICKUP }
+
+/** One tire, ready to draw. */
+data class TireUi(
+    val position: TirePosition,
+    /** The pressure without its unit, or "—" when it was not reported. */
+    val figure: String,
+    /** What the vehicle warns about, e.g. "Check now". Null when it warns about nothing, or says nothing. */
+    val statusText: String?,
+    val warning: Boolean,
+    /** The whole tire in words, e.g. "Rear left, 36 psi, check now". */
+    val spoken: String,
+)
+
+/**
+ * The vehicle's tires as it last reported them; not live, like [ConnectivityUi]. Only the
+ * vehicle's own status makes a warning: no figure is ever judged here.
+ */
+data class TiresUi(
+    /** Names the unit once for all four figures, e.g. "Tires · psi". */
+    val title: String,
+    /** One short line for the button that opens the screen. */
+    val summary: String,
+    val warning: Boolean,
+    val body: BodyShape,
+    /** Always all four, in [TirePosition] order. */
+    val tires: List<TireUi>,
+)
+
 /**
  * Renderer-independent description of what to show. The tile and the Compose screens
  * both draw this and add no logic of their own.
@@ -63,6 +93,8 @@ data class VehicleViewState(
     val details: List<DetailRow>,
     /** Null when the Home Assistant package reports nothing about connectivity: no button, no screen. */
     val connectivity: ConnectivityUi? = null,
+    /** Null when no tire pressure and no tire status is reported: no button, no screen. */
+    val tires: TiresUi? = null,
     /** Why controls are status only, when that needs explaining on the details screen. */
     val controlsNote: String?,
     /** When this state must be replaced by its stale fallback even if nothing redraws it. */
@@ -165,6 +197,7 @@ object ViewStateReducer {
             tileControls = controls.filter { it.id in TILE_ELIGIBLE }.take(TILE_CONTROL_SLOTS),
             details = snapshot?.let(::detailRows).orEmpty(),
             connectivity = snapshot?.let(::connectivity),
+            tires = snapshot?.let(::tires),
             controlsNote = controlsNote,
             staleAt = readAt?.takeIf { !readIsOld }?.plus(STALE_AFTER),
             contentDescription = buildString {
@@ -342,6 +375,67 @@ object ViewStateReducer {
         in 4900..5924 -> "5 GHz"
         in 5925..7125 -> "6 GHz"
         else -> null
+    }
+
+    /** All four tires, or null when nothing at all is reported about any of them. */
+    private fun tires(s: VehicleSnapshot): TiresUi? {
+        val unit = s.tireUnit
+        // A figure without its unit says nothing.
+        val pressures = if (unit == null) emptyMap() else s.tirePressures.filterValues(unit::holds)
+        val statuses = s.tireStatuses
+        if (pressures.isEmpty() && statuses.isEmpty()) return null
+
+        val tires = TirePosition.entries.map { position ->
+            val figure = unit?.let { u -> pressures[position]?.let { formatPressure(it, u) } }
+            val warning = statuses[position]?.let(::tireWarningText)
+            TireUi(
+                position = position,
+                figure = figure ?: "—",
+                statusText = warning,
+                warning = warning != null,
+                spoken = listOfNotNull(
+                    tirePositionText(position),
+                    if (figure != null) "$figure ${unit.label}" else "pressure not reported",
+                    warning?.lowercase(Locale.US),
+                ).joinToString(", "),
+            )
+        }
+
+        val warned = tires.filter { it.warning }
+        val summary = when {
+            warned.size == 1 -> "${tirePositionText(warned.single().position)} · ${warned.single().statusText}"
+            warned.isNotEmpty() -> "${tireWarningText(statuses.values.max())} · ${warned.size} tires"
+            TirePosition.entries.all { it in pressures && statuses[it] == TireStatus.OK } -> "All OK"
+            else -> "Some readings missing"
+        }
+        return TiresUi(
+            title = if (unit != null && pressures.isNotEmpty()) "Tires · ${unit.label}" else "Tires",
+            summary = summary,
+            warning = warned.isNotEmpty(),
+            body = if (s.rearKind == RearKind.TAILGATE) BodyShape.PICKUP else BodyShape.SUV,
+            tires = tires,
+        )
+    }
+
+    /** Never "Low": the Rivian integration does not say which way a pressure is off. */
+    private fun tireWarningText(status: TireStatus): String? = when (status) {
+        TireStatus.OK -> null
+        TireStatus.WARNING_SOFT -> "Check"
+        TireStatus.WARNING_HARD -> "Check now"
+        TireStatus.WARNING_PUNCTURE -> "Puncture"
+    }
+
+    private fun tirePositionText(position: TirePosition): String = when (position) {
+        TirePosition.FRONT_LEFT -> "Front left"
+        TirePosition.FRONT_RIGHT -> "Front right"
+        TirePosition.REAR_LEFT -> "Rear left"
+        TirePosition.REAR_RIGHT -> "Rear right"
+    }
+
+    /** "36", "248" or "2.5": a tenth of a bar is about 1.5 psi, so only bar needs a decimal. */
+    private fun formatPressure(pressure: Double, unit: PressureUnit): String = when (unit) {
+        PressureUnit.PSI, PressureUnit.KPA -> "${Math.round(pressure)}"
+        PressureUnit.BAR -> Math.round(pressure * 10).let { "${it / 10}.${it % 10}" }
     }
 
     private fun formatMinutes(minutes: Int): String =

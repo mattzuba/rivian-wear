@@ -7,8 +7,11 @@ import dev.zuba.rivian.domain.ClosureState
 import dev.zuba.rivian.domain.DistanceUnit
 import dev.zuba.rivian.domain.HeatLevel
 import dev.zuba.rivian.domain.LockState
+import dev.zuba.rivian.domain.PressureUnit
 import dev.zuba.rivian.domain.RearKind
 import dev.zuba.rivian.domain.TempUnit
+import dev.zuba.rivian.domain.TirePosition
+import dev.zuba.rivian.domain.TireStatus
 import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleHealth
 import dev.zuba.rivian.domain.WifiStatus
@@ -65,14 +68,17 @@ class SnapshotParserTest {
         assertThat(snapshot.vehicleName).isNull()
         assertThat(listOf(snapshot.chargePowerKw, snapshot.steeringHeat, snapshot.driverSeatHeat, snapshot.alarmSounding, snapshot.softwareVersion))
             .containsExactly(null, null, null, null, null)
+        assertThat(snapshot.tireUnit).isNull()
+        assertThat(snapshot.tirePressures).isEmpty()
+        assertThat(snapshot.tireStatuses).isEmpty()
     }
 
     @Test fun `the example package mapped to an R2 reads the same as the build plan's example`() {
         val rendered = SnapshotParser.parse(Fixtures.RENDERED_R2_PACKAGE)!!
         val planned = SnapshotParser.parse(Fixtures.R2_EXAMPLE)!!
         // The package allows nothing by default. Since the plan was written it also reports
-        // the vehicle's name, charging power, heat, alarm, software version and connectivity, and can list six
-        // more actions.
+        // the vehicle's name, charging power, heat, alarm, software version, connectivity and tires, and
+        // can list six more actions.
         val added = setOf(
             VehicleAction.STEERING_HEAT_ON, VehicleAction.STEERING_HEAT_OFF, VehicleAction.DRIVER_SEAT_HEAT_ON,
             VehicleAction.DRIVER_SEAT_HEAT_OFF, VehicleAction.ALARM_ON, VehicleAction.ALARM_OFF,
@@ -95,6 +101,12 @@ class SnapshotParserTest {
                 cellCarrier = "Demo Mobile",
                 cellMode = "LTE",
                 cellDbm = -97,
+                tireUnit = PressureUnit.PSI,
+                tirePressures = mapOf(
+                    TirePosition.FRONT_LEFT to 42.3, TirePosition.FRONT_RIGHT to 42.0,
+                    TirePosition.REAR_LEFT to 43.1, TirePosition.REAR_RIGHT to 42.8,
+                ),
+                tireStatuses = TirePosition.entries.associateWith { TireStatus.OK } + (TirePosition.REAR_LEFT to TireStatus.WARNING_SOFT),
             ),
         )
     }
@@ -351,6 +363,69 @@ class SnapshotParserTest {
         assertThat(withLinks.copy(wifiStatus = null, cellDbm = null)).isEqualTo(plain)
         assertThat(withLinks.allowedActions).isEqualTo(plain.allowedActions)
         assertThat(withLinks.supportedActions).isEqualTo(plain.supportedActions)
+    }
+
+    @Test fun `tires are read exactly or not at all`() {
+        val full = parse(
+            """"tire_unit":"psi","tire_front_left":42.3,"tire_front_right":"42","tire_rear_left":0,"tire_rear_right":87.1,""" +
+                """"tire_front_left_status":"ok","tire_front_right_status":"warning_soft",""" +
+                """"tire_rear_left_status":"warning_puncture","tire_rear_right_status":"warning_hard"""",
+        )
+        assertThat(full.tireUnit).isEqualTo(PressureUnit.PSI)
+        // Zero is a reading: it can be a flat tire.
+        assertThat(full.tirePressures).containsExactly(
+            TirePosition.FRONT_LEFT, 42.3, TirePosition.FRONT_RIGHT, 42.0, TirePosition.REAR_LEFT, 0.0, TirePosition.REAR_RIGHT, 87.1,
+        )
+        assertThat(full.tireStatuses).containsExactly(
+            TirePosition.FRONT_LEFT, TireStatus.OK, TirePosition.FRONT_RIGHT, TireStatus.WARNING_SOFT,
+            TirePosition.REAR_LEFT, TireStatus.WARNING_PUNCTURE, TirePosition.REAR_RIGHT, TireStatus.WARNING_HARD,
+        )
+        assertThat(SnapshotParser.parse(SnapshotParser.encode(full))).isEqualTo(full)
+
+        // Each unit with its own limits, 0 and 6 bar.
+        for ((unit, inside, outside) in listOf(Triple("psi", 87.1, 87.2), Triple("bar", 6.0, 6.01), Triple("kPa", 600.0, 600.5))) {
+            val read = parse(""""tire_unit":"$unit","tire_front_left":$inside,"tire_front_right":$outside,"tire_rear_left":-0.1""")
+            assertWithMessage(unit).that(read.tireUnit!!.label).isEqualTo(unit)
+            assertWithMessage(unit).that(read.tirePressures).containsExactly(TirePosition.FRONT_LEFT, inside)
+            assertWithMessage(unit).that(SnapshotParser.parse(SnapshotParser.encode(read))).isEqualTo(read)
+        }
+
+        // Without a unit the app knows, a figure could be anything.
+        for (unit in listOf("null", "\"\"", "\"PSI\"", "\"kpa\"", "\"mmHg\"", "7", "true")) {
+            val read = parse(""""tire_unit":$unit,"tire_front_left":42,"tire_front_left_status":"ok"""")
+            assertWithMessage(unit).that(read.tireUnit).isNull()
+            assertWithMessage(unit).that(read.tirePressures).isEmpty()
+            // The vehicle's verdict does not need one.
+            assertWithMessage(unit).that(read.tireStatuses).containsExactly(TirePosition.FRONT_LEFT, TireStatus.OK)
+        }
+        assertThat(parse(""""tire_front_left":42""").tirePressures).isEmpty()
+        for (bad in listOf("null", "\"unknown\"", "\"unavailable\"", "\"\"", "true", "[42]", "{}", "\"NaN\"", "\"Infinity\"")) {
+            assertWithMessage(bad).that(parse(""""tire_unit":"psi","tire_front_left":$bad""").tirePressures).isEmpty()
+        }
+        // An unheard-of status is not reported: never OK, and never a warning.
+        for (bad in listOf("null", "\"OK\"", "\"low\"", "\"warning\"", "\"unknown\"", "\"unavailable\"", "true", "1")) {
+            assertWithMessage(bad).that(parse(""""tire_front_left_status":$bad""").tireStatuses).isEmpty()
+        }
+
+        // A package from before these fields existed.
+        val absent = parse(""""schema_version":1,"battery_pct":76""")
+        assertThat(absent.tireUnit).isNull()
+        assertThat(absent.tirePressures).isEmpty()
+        assertThat(absent.tireStatuses).isEmpty()
+    }
+
+    @Test fun `tire fields grant nothing and change no other reading`() {
+        val plain = SnapshotParser.parse(Fixtures.R2_EXAMPLE)!!
+        val withTires = SnapshotParser.parse(
+            Fixtures.R2_EXAMPLE.replace(
+                "\"schema_version\": 1,",
+                "\"schema_version\": 1, \"tire_unit\": \"bar\", \"tire_rear_left\": 2.1, \"tire_rear_left_status\": \"warning_puncture\",",
+            ),
+        )!!
+        assertThat(withTires.tireStatuses).containsExactly(TirePosition.REAR_LEFT, TireStatus.WARNING_PUNCTURE)
+        assertThat(withTires.copy(tireUnit = null, tirePressures = emptyMap(), tireStatuses = emptyMap())).isEqualTo(plain)
+        assertThat(withTires.allowedActions).isEqualTo(plain.allowedActions)
+        assertThat(withTires.supportedActions).isEqualTo(plain.supportedActions)
     }
 
     @Test fun `the vehicle's name is one printable line of at most 32, or not reported`() {
