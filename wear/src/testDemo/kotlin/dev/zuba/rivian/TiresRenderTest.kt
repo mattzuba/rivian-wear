@@ -35,6 +35,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import dev.zuba.rivian.demo.DemoBackend
 import dev.zuba.rivian.demo.DemoScenarios
+import dev.zuba.rivian.domain.Accent
 import dev.zuba.rivian.domain.CommandStatus
 import dev.zuba.rivian.domain.PressureUnit
 import dev.zuba.rivian.domain.SetupState
@@ -239,22 +240,53 @@ class TiresRenderTest {
         }
     }
 
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val backend = context.container.repository as DemoBackend
+
+    /** Opens Details with the whole Tires button on screen. */
+    private fun onTiresButton(id: String, sizeDp: Int, fontScale: Float, check: (Activity, Float) -> Unit) {
+        screen(sizeDp, fontScale)
+        runBlocking { backend.selectScenario(id) }
+        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
+            // A watch has no action bar; this simulated device adds one.
+            scenario.onActivity { it.actionBar?.hide() }
+            settle()
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tires"))
+            // That leaves the button at the bottom edge. Bring it up to where it can be seen whole.
+            compose.onNode(hasScrollToNodeAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, sizeDp * 0.6f) }
+            settle()
+            lateinit var activity: Activity
+            scenario.onActivity { activity = it }
+            check(activity, activity.resources.displayMetrics.density)
+        }
+    }
+
     @Test fun `the Tires button is drawn in Details`() {
-        val context: Context = ApplicationProvider.getApplicationContext()
-        val backend = context.container.repository as DemoBackend
         for (id in listOf("r2_parked_hot", "tires_warning", "tires_puncture")) for ((sizeDp, fontScale) in listOf(192 to 1f, 192 to 1.3f, 228 to 1f)) {
-            screen(sizeDp, fontScale)
-            runBlocking { backend.selectScenario(id) }
-            ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
-                // A watch has no action bar; this simulated device adds one.
-                scenario.onActivity { it.actionBar?.hide() }
-                settle()
-                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tires"))
-                // That leaves the button at the bottom edge. Bring it up to where it can be seen whole.
-                compose.onNode(hasScrollToNodeAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, sizeDp * 0.6f) }
-                settle()
-                scenario.onActivity { save(shot(it), "tires-button_${id}_${sizeDp}dp_x$fontScale") }
+            onTiresButton(id, sizeDp, fontScale) { activity, _ -> save(shot(activity), "tires-button_${id}_${sizeDp}dp_x$fontScale") }
+        }
+    }
+
+    @Test fun `the Tires button's icon takes the accent, and its warning stays amber`() {
+        // The default accent is the warning's own amber, so only another one can tell them apart.
+        val accent = Color(Accent.RIVIAN_BLUE.argb)
+        fun near(pixel: Int, color: Color) = pixel.toColor().let {
+            abs(it.red - color.red) < 0.03f && abs(it.green - color.green) < 0.03f && abs(it.blue - color.blue) < 0.03f
+        }
+        try {
+            runBlocking { context.container.accents.set(Accent.RIVIAN_BLUE) }
+            for ((id, warned) in listOf("r2_parked_hot" to false, "tires_warning" to true)) onTiresButton(id, 228, 1f) { activity, density ->
+                val shot = shot(activity)
+                save(shot, "tires-button_${id}_228dp_x1.0_blue")
+                val button = compose.onNodeWithText("Tires").box(density)
+                fun count(color: Color) = ((button.top * density).toInt() until (button.bottom * density).toInt()).sumOf { y ->
+                    ((button.left * density).toInt() until (button.right * density).toInt()).count { near(shot.getPixel(it, y), color) }
+                }
+                assertWithMessage("$id: accent in the button").that(count(accent)).isGreaterThan(100)
+                assertWithMessage("$id: amber in the button").that(count(AMBER) > 0).isEqualTo(warned)
             }
+        } finally {
+            runBlocking { context.container.accents.set(Accent.DEFAULT) }
         }
     }
 }

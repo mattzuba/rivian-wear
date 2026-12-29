@@ -116,6 +116,8 @@ fun DetailsScreen(
                         FilledTonalButton(
                             onClick = onTires,
                             modifier = Modifier.fillMaxWidth(),
+                            // Takes the accent like the controls' icons above; a warning is in the line below the name.
+                            icon = { Icon(painter = painterResource(R.drawable.ic_tire), contentDescription = null) },
                             secondaryLabel = { TiresSummary(tires) },
                             label = { Text("Tires") },
                         )
