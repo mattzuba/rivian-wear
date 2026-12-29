@@ -351,25 +351,22 @@ template:
             {%- set v = states(id) -%}
             {{ (v | float) if unit and state_attr(id, 'unit_of_measurement') == unit and is_number(v) and 0 <= (v | float) <= highest else none }}
 
-          # The vehicle's own verdict: ok, warning_soft, warning_hard or warning_puncture. Anything
-          # else is "not reported", and so is a verdict the vehicle itself calls invalid (its
-          # validity sensor is "on"). The pressure above is reported either way.
+          # The vehicle's own last verdict: ok, warning_soft, warning_hard or warning_puncture.
+          # Anything else is "not reported". The integration's four tire "validity" sensors are
+          # left out on purpose: they are "on" whenever the reading is not a live one, which is
+          # normal for a parked vehicle, and heeding them would hide every status, a puncture included.
           tire_front_left_status: >-
             {%- set v = states('sensor.CHANGE_ME_tire_pressure_front_left_status') -%}
-            {%- set invalid = is_state('binary_sensor.CHANGE_ME_tire_pressure_front_left_validity', 'on') -%}
-            {{ v if not invalid and v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
+            {{ v if v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
           tire_front_right_status: >-
             {%- set v = states('sensor.CHANGE_ME_tire_pressure_front_right_status') -%}
-            {%- set invalid = is_state('binary_sensor.CHANGE_ME_tire_pressure_front_right_validity', 'on') -%}
-            {{ v if not invalid and v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
+            {{ v if v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
           tire_rear_left_status: >-
             {%- set v = states('sensor.CHANGE_ME_tire_pressure_rear_left_status') -%}
-            {%- set invalid = is_state('binary_sensor.CHANGE_ME_tire_pressure_rear_left_validity', 'on') -%}
-            {{ v if not invalid and v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
+            {{ v if v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
           tire_rear_right_status: >-
             {%- set v = states('sensor.CHANGE_ME_tire_pressure_rear_right_status') -%}
-            {%- set invalid = is_state('binary_sensor.CHANGE_ME_tire_pressure_rear_right_validity', 'on') -%}
-            {{ v if not invalid and v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
+            {{ v if v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
 
           # Empty is normal. It is the time updates stopped, not a sample time.
           no_updates_since: >-

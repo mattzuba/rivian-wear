@@ -84,9 +84,10 @@ These rest on automated tests only, or on nothing:
   Wi-Fi or asleep. The screen itself has been used on a Pixel Watch with an R2 on Home
   Assistant 2026.12.2, where the eight Wi-Fi and cellular sensors exist under the default
   names the package expects.
-- For the Tires screen: everything. The names of the twelve tire entities were read from the
-  integration's source (2.1.0), not seen on a vehicle, and neither was what the validity
-  sensors say while it is asleep. The screen has not been looked at on a watch.
+- For the Tires screen: how it looks on a watch, and what a real tire warning looks like. The
+  names of the eight tire entities were read from the integration's source (2.1.0). On one R2
+  all four of the integration's tire validity sensors read "on" with nothing wrong, so the
+  package does not use them.
 - Disconnect and a revoked sign-in against a real Home Assistant.
 - Removing the package from Home Assistant by the setup guide's undo steps.
 - A second Home Assistant.

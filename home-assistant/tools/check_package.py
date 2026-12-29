@@ -194,10 +194,10 @@ R2_ENTITIES = {
     "sensor.car_tire_pressure_front_right_status": "ok",
     "sensor.car_tire_pressure_rear_left_status": "warning_soft",
     "sensor.car_tire_pressure_rear_right_status": "ok",
-    "binary_sensor.car_tire_pressure_front_left_validity": "off",
-    "binary_sensor.car_tire_pressure_front_right_validity": "off",
-    "binary_sensor.car_tire_pressure_rear_left_validity": "off",
-    "binary_sensor.car_tire_pressure_rear_right_validity": "off",
+    "binary_sensor.car_tire_pressure_front_left_validity": "on",
+    "binary_sensor.car_tire_pressure_front_right_validity": "on",
+    "binary_sensor.car_tire_pressure_rear_left_validity": "on",
+    "binary_sensor.car_tire_pressure_rear_right_validity": "on",
 }
 
 R2_ACTIONS = ["climate_start", "climate_stop", "lock", "unlock", "liftgate_open", "liftgate_close", "frunk_open",
@@ -750,13 +750,12 @@ def main():
         others = {key: r2["attributes"][key] for key in TIRES if key != field}
         for status in ("ok", "warning_soft", "warning_hard", "warning_puncture"):
             check(f"{field} {status}", one(field, **{status_entity: status}), status)
-            changed = render(r2_text, with_states(**{status_entity: status, validity: "on"}))["attributes"]
-            # Invalid takes away this tire's verdict only: not its pressure, and nothing of the others.
-            check(f"{field} {status}, invalid", changed[field], None)
-            check(f"{field} {status}, invalid: the rest", {key: changed[key] for key in others}, others)
-            # Only "on" is the vehicle saying so.
-            for state in ("off", "unknown", "unavailable"):
-                check(f"{field} {status}, validity {state}", one(field, **{status_entity: status, validity: state}), status)
+            # The validity sensor says whether the reading is live, not whether to believe it:
+            # it is "on" on a parked vehicle, and must never hide a status, least of all a warning.
+            for state in ("on", "off", "unknown", "unavailable"):
+                changed = render(r2_text, with_states(**{status_entity: status, validity: state}))["attributes"]
+                check(f"{field} {status}, validity {state}", changed[field], status)
+                check(f"{field} {status}, validity {state}: the rest", {key: changed[key] for key in others}, others)
             no_validity = with_states(**{status_entity: status})
             del no_validity[validity.replace("__", ".")]
             check(f"{field} {status}, no validity sensor", render(r2_text, no_validity)["attributes"][field], status)

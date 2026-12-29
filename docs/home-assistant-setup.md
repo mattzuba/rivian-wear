@@ -178,7 +178,9 @@ replace it with the new one as described in [Updating](#updating); until then th
 Tires button and everything else works as before.
 
 - **These are the vehicle's last report, not a live measurement.** A sleeping vehicle keeps the
-  pressures it last sent, under the same last-read time and stale warning as everything else.
+  pressures and warnings it last sent, under the same last-read time and stale warning as everything
+  else. The integration's four tire **validity** sensors show a problem whenever a reading is
+  not live, which is normal for a parked vehicle. The watch does not use them.
 - **Warnings are the vehicle's own.** The watch never judges a pressure. When the vehicle warns
   about a tire, that tire and the button turn amber and say **Check**, **Check now** or
   **Puncture**. The integration does not say whether the pressure is too low or too high. The
@@ -304,10 +306,6 @@ on your install, open **Developer Tools → Template**, clear the box and paste 
   'Front right status':    'sensor.' ~ p ~ '_tire_pressure_front_right_status',
   'Rear left status':      'sensor.' ~ p ~ '_tire_pressure_rear_left_status',
   'Rear right status':     'sensor.' ~ p ~ '_tire_pressure_rear_right_status',
-  'Front left invalid':    'binary_sensor.' ~ p ~ '_tire_pressure_front_left_validity',
-  'Front right invalid':   'binary_sensor.' ~ p ~ '_tire_pressure_front_right_validity',
-  'Rear left invalid':     'binary_sensor.' ~ p ~ '_tire_pressure_rear_left_validity',
-  'Rear right invalid':    'binary_sensor.' ~ p ~ '_tire_pressure_rear_right_validity',
   'Wi-Fi status':          'sensor.' ~ p ~ '_wi_fi_connection_status',
   'Wi-Fi network':         'sensor.' ~ p ~ '_wi_fi_network',
   'Wi-Fi strength':        'sensor.' ~ p ~ '_wi_fi_signal_strength',
@@ -330,9 +328,6 @@ The result lists a label, the current state and the unit. It prints no entity ID
   different ID. Find the real ID on the vehicle's device page and type it in full in
   `rivian_watch.yaml`, everywhere the default appears. Then reload **Template entities** and
   **Scripts**.
-- **A tire is missing its warning on the watch.** When one of the four `invalid` rows is `on`,
-  the vehicle itself says that tire's status cannot be used, and the watch leaves it out. The
-  pressure is still shown.
 - **The eight Wi-Fi and cellular rows are marked `NOT FOUND`.** That is normal until you
   enable those sensors; see
   [Wi-Fi and cellular details](#optional-wi-fi-and-cellular-details). They are optional.
