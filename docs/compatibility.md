@@ -86,8 +86,8 @@ These rest on automated tests only, or on nothing:
   names the package expects.
 - For the Tires screen: how it looks on a watch, and what a real tire warning looks like. The
   names of the eight tire entities were read from the integration's source (2.1.0). On one R2
-  all four of the integration's tire validity sensors read "on" with nothing wrong, so the
-  package does not use them.
+  all four of the integration's tire validity sensors read "on", which hid every status, so
+  the package does not use them.
 - Disconnect and a revoked sign-in against a real Home Assistant.
 - Removing the package from Home Assistant by the setup guide's undo steps.
 - A second Home Assistant.
