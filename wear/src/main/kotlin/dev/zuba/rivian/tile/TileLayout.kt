@@ -15,6 +15,10 @@ import androidx.wear.protolayout.LayoutElementBuilders.Arc
 import androidx.wear.protolayout.LayoutElementBuilders.ArcLine
 import androidx.wear.protolayout.LayoutElementBuilders.LayoutElement
 import androidx.wear.protolayout.ModifiersBuilders.Clickable
+import androidx.wear.protolayout.expression.AnimationParameterBuilders.AnimationParameters
+import androidx.wear.protolayout.expression.AnimationParameterBuilders.AnimationSpec
+import androidx.wear.protolayout.expression.AnimationParameterBuilders.Repeatable
+import androidx.wear.protolayout.expression.DynamicBuilders.DynamicColor
 import androidx.wear.protolayout.layout.androidImageResource
 import androidx.wear.protolayout.layout.box
 import androidx.wear.protolayout.layout.column
@@ -45,6 +49,7 @@ import dev.zuba.rivian.domain.ControlUi
 import dev.zuba.rivian.domain.Press
 import dev.zuba.rivian.domain.VehicleViewState
 import dev.zuba.rivian.domain.ringSweepDegrees
+import dev.zuba.rivian.domain.ringTip
 
 /**
  * Black background and white text. The one accent is the user's choice and arrives as an
@@ -68,6 +73,9 @@ internal val Accent.onColor get() = onArgb.argb
 internal const val RING_THICKNESS_DP = 5f
 internal const val RING_INSET_DP = 2f
 internal const val TAP_TARGET_DP = 48f
+
+/** How long the pulsing tip takes to fade one way. In and out again takes twice this. */
+internal const val RING_TIP_FADE_MILLIS = 750L
 
 internal val DeviceParameters.isLargeScreen: Boolean get() = screenWidthDp >= 225
 internal val DeviceParameters.hasLargeFont: Boolean get() = fontScale > 1.1f
@@ -115,7 +123,7 @@ fun MaterialScope.rivianTileLayout(
         if (state.needsSetup) setupContent(state, activity, accent)
         else vehicleContent(state, actionIds, refreshId, activity, accent)
     // The name comes before the content, so nothing in it can cover a tap target.
-    val layers = listOfNotNull(batteryRing(state.ringFraction, accent), name?.let { curvedName(it) }, content)
+    val layers = listOfNotNull(batteryRing(state.ringFraction, state.ringCharging, accent), name?.let { curvedName(it) }, content)
     return box(
         *layers.toTypedArray(),
         width = expand(),
@@ -130,27 +138,34 @@ fun MaterialScope.rivianTileLayout(
  * Material progress indicator, which always leaves a gap between its ends: here 100% closes
  * the circle with no seam, 0% shows only the track, and unknown shows only the track too
  * (the headline says "—", so unknown is never mistaken for empty).
+ *
+ * With [charging], a short tip past the end of the charge fades in and out.
  */
-private fun batteryRing(fraction: Float?, accent: Accent): LayoutElement {
-    fun arc(sweepDegrees: Float, color: Long): Arc =
+private fun batteryRing(fraction: Float?, charging: Boolean, accent: Accent): LayoutElement {
+    fun arc(sweepDegrees: Float, color: ColorProp, startDegrees: Float = 0f): Arc =
         Arc.Builder()
-            .setAnchorAngle(DegreesProp.Builder(0f).build())
+            .setAnchorAngle(DegreesProp.Builder(startDegrees).build())
             .setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
             .addContent(
                 ArcLine.Builder()
                     .setLength(DegreesProp.Builder(sweepDegrees).build())
                     .setThickness(DpProp.Builder(RING_THICKNESS_DP).build())
-                    .setColor(ColorProp.Builder(color.toInt()).build())
+                    .setColor(color)
                     // Butt ends keep 50% at exactly the right half and let 100% meet itself cleanly.
                     .setStrokeCap(LayoutElementBuilders.STROKE_CAP_BUTT)
                     .build()
             )
             .build()
 
+    fun solid(color: Long): ColorProp = ColorProp.Builder(color.toInt()).build()
+
     val sweep = ringSweepDegrees(fraction)
+    val tip = if (charging) ringTip(fraction) else null
     val layers = buildList {
-        add(arc(360f, TileColors.TRACK))
-        if (sweep != null && sweep > 0f) add(arc(sweep, accent.argb))
+        add(arc(360f, solid(TileColors.TRACK)))
+        // Under the charge, so the end of the charge is drawn the same with a tip as without.
+        if (tip != null) add(arc(tip.sweepDegrees, tipColor(accent), tip.startDegrees))
+        if (sweep != null && sweep > 0f) add(arc(sweep, solid(accent.argb)))
     }
     return box(
         *layers.toTypedArray(),
@@ -159,6 +174,27 @@ private fun batteryRing(fraction: Float?, accent: Accent): LayoutElement {
         modifier = LayoutModifier.padding(RING_INSET_DP),
     )
 }
+
+/**
+ * Fades between the accent and the track, without end. Where nothing animates the tip has to
+ * rest in the track color, or the ring would show more charge than there is. A renderer with no
+ * animation to spare, or too old for one, shows the plain color given here. With animations
+ * turned off on the watch an animation jumps to its end instead, even one that repeats without
+ * end, so the track must also be the color the fade ends on, not the one it starts from.
+ */
+private fun tipColor(accent: Accent): ColorProp =
+    ColorProp.Builder(TileColors.TRACK.toInt())
+        .setDynamicValue(
+            DynamicColor.animate(
+                accent.argb.toInt(),
+                TileColors.TRACK.toInt(),
+                AnimationSpec.Builder()
+                    .setAnimationParameters(AnimationParameters.Builder().setDurationMillis(RING_TIP_FADE_MILLIS).build())
+                    .setRepeatable(Repeatable.INFINITE_REPEATABLE_WITH_REVERSE)
+                    .build(),
+            )
+        )
+        .build()
 
 private fun MaterialScope.vehicleContent(
     state: VehicleViewState,

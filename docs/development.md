@@ -137,8 +137,8 @@ The read-only build and the build with controls write the same `sideload` file, 
 replaces the other.
 
 The demo test run writes the tile previews: every demo scenario at 204 dp and 228 dp (the
-41 mm and 45 mm Pixel Watch), a contact sheet for each size, a large-font sheet, and a sheet
-of short and long vehicle names. Look at the contact sheets after any change to the tile
+41 mm and 45 mm Pixel Watch), a contact sheet for each size, a large-font sheet, a sheet of
+short and long vehicle names, and a sheet of the charging ring at stages of its pulse. Look at the contact sheets after any change to the tile
 layout. The same folder gets the Doors and Tires screens (`doors-screen_…`, `tires-screen_…`) and
 their buttons in Details (`doors-button_…`, `tires-button_…`) at several sizes and font scales. Android Studio also shows live tile previews from
 [TilePreviews.kt](../wear/src/demo/kotlin/dev/zuba/rivian/demo/TilePreviews.kt).
