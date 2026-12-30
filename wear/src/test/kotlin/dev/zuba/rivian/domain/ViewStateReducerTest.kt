@@ -47,6 +47,46 @@ class ViewStateReducerTest {
         assertThat(state.ringFraction).isEqualTo(0.8f)
     }
 
+    @Test fun `the tip starts where the charge ends and shrinks to the gap that is left`() {
+        assertThat(ringTip(0f)).isEqualTo(RingTip(startDegrees = 0f, sweepDegrees = 8f))
+        assertThat(ringTip(0.5f)).isEqualTo(RingTip(startDegrees = 180f, sweepDegrees = 8f))
+        val nearlyFull = checkNotNull(ringTip(0.99f))
+        assertThat(nearlyFull.startDegrees).isWithin(0.001f).of(356.4f)
+        assertThat(nearlyFull.sweepDegrees).isWithin(0.001f).of(3.6f)
+        assertThat(ringTip(1f)).isNull()
+        assertThat(ringTip(null)).isNull()
+        assertThat(ringTip(Float.NaN)).isNull()
+        for (pct in 0..99) {
+            val tip = checkNotNull(ringTip(pct / 100f))
+            assertWithMessage("$pct%").that(tip.startDegrees).isEqualTo(ringSweepDegrees(pct / 100f))
+            assertWithMessage("$pct%").that(tip.sweepDegrees).isGreaterThan(0f)
+            assertWithMessage("$pct%").that(tip.startDegrees + tip.sweepDegrees).isAtMost(360f)
+        }
+    }
+
+    @Test fun `the ring shows charging only for a known charge in fresh, trusted, charging data`() {
+        assertThat(reduce(fresh(r2())).ringCharging).isTrue()
+        assertThat(reduce(fresh(r2().copy(batteryPct = 0))).ringCharging).isTrue()
+
+        for (charge in ChargeState.entries - ChargeState.CHARGING + null) {
+            assertWithMessage("$charge").that(reduce(fresh(r2().copy(chargeState = charge))).ringCharging).isFalse()
+        }
+        for (pct in listOf(null, 140, -3)) {
+            assertWithMessage("battery $pct").that(reduce(fresh(r2().copy(batteryPct = pct))).ringCharging).isFalse()
+        }
+        for (issue in ReadIssue.entries) {
+            assertWithMessage("$issue").that(reduce(fresh(r2(), issue)).ringCharging).isFalse()
+        }
+        for (health in VehicleHealth.entries - VehicleHealth.OK) {
+            assertWithMessage("$health").that(reduce(fresh(r2().copy(health = health))).ringCharging).isFalse()
+        }
+        assertThat(reduce(fresh(r2().copy(schemaVersion = SUPPORTED_SCHEMA_VERSION + 1))).ringCharging).isFalse()
+        assertThat(reduce(fresh(r2(), age = STALE_AFTER.minusSeconds(1))).ringCharging).isTrue()
+        assertThat(reduce(fresh(r2(), age = STALE_AFTER)).ringCharging).isFalse()
+        assertThat(reduce(fresh(null)).ringCharging).isFalse()
+        assertThat(reduce(VehicleData(SetupState.NOT_CONFIGURED, r2(), NOW, null)).ringCharging).isFalse()
+    }
+
     @Test fun `zero stays zero and missing stays unknown`() {
         assertThat(reduce(fresh(r2().copy(batteryPct = 0, rangeValue = 0))).headline).isEqualTo("0% · 0 mi")
         val missing = reduce(fresh(r2().copy(batteryPct = null)))

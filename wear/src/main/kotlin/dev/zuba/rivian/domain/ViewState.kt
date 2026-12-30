@@ -25,6 +25,22 @@ internal fun formatPower(kw: Double): String {
 fun ringSweepDegrees(fraction: Float?): Float? =
     fraction?.takeIf { !it.isNaN() }?.coerceIn(0f, 1f)?.let { it * 360f }
 
+/** How long the pulsing tip is, in degrees of the ring. */
+const val RING_TIP_DEGREES = 8f
+
+/** The stretch of ring the pulsing tip covers, both clockwise and in degrees, starting from 12 o'clock. */
+data class RingTip(val startDegrees: Float, val sweepDegrees: Float)
+
+/**
+ * The tip that pulses just past the end of the charge while charging. Near full it is only the
+ * gap that is left, so it never reaches the start of the ring. Null when the ring is full or
+ * the charge is unknown: then there is nowhere to put one.
+ */
+fun ringTip(fraction: Float?): RingTip? {
+    val end = ringSweepDegrees(fraction)?.takeIf { it < 360f } ?: return null
+    return RingTip(startDegrees = end, sweepDegrees = minOf(RING_TIP_DEGREES, 360f - end))
+}
+
 data class StatusLine(val text: String, val warning: Boolean = false)
 
 data class DetailRow(val label: String, val value: String)
@@ -108,6 +124,8 @@ data class VehicleViewState(
     val vehicleName: String? = null,
     /** 0..1 for the battery ring, or null for "unknown": draw the empty track only. */
     val ringFraction: Float?,
+    /** Whether the ring shows that the battery is filling. True only while a charge that is known and trusted is charging. */
+    val ringCharging: Boolean = false,
     val headline: String,
     val status: StatusLine,
     /** Time of the last successful Home Assistant read, e.g. "4:12 PM" or "Dec 14, 4:12 PM". */
@@ -218,6 +236,7 @@ object ViewStateReducer {
             needsSetup = false,
             vehicleName = name,
             ringFraction = battery?.let { it / 100f },
+            ringCharging = battery != null && gate.dataTrusted && snapshot.chargeState == ChargeState.CHARGING,
             headline = headline,
             status = status,
             lastReadText = lastRead,

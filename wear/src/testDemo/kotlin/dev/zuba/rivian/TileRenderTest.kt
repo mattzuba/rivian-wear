@@ -1,5 +1,6 @@
 package dev.zuba.rivian
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.ComponentName
 import android.graphics.Bitmap
@@ -18,11 +19,17 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.wear.protolayout.DeviceParametersBuilders
+import androidx.wear.protolayout.ColorBuilders.ColorProp
+import androidx.wear.protolayout.LayoutElementBuilders.Arc
+import androidx.wear.protolayout.LayoutElementBuilders.ArcLine
+import androidx.wear.protolayout.LayoutElementBuilders.Box
 import androidx.wear.protolayout.LayoutElementBuilders.Layout
 import androidx.wear.protolayout.ProtoLayoutScope
+import androidx.wear.protolayout.TimelineBuilders.TimelineEntry
 import androidx.wear.protolayout.expression.VersionBuilders.VersionInfo
 import androidx.wear.protolayout.material3.materialScopeWithResources
 import androidx.wear.tiles.renderer.TileRenderer
+import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import dev.zuba.rivian.demo.DemoBackend
@@ -35,19 +42,26 @@ import dev.zuba.rivian.domain.Press
 import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleViewState
 import dev.zuba.rivian.domain.ViewStateReducer
+import dev.zuba.rivian.domain.ringTip
 import dev.zuba.rivian.testing.NOW
 import dev.zuba.rivian.testing.UTC_FORMATTER
 import dev.zuba.rivian.tile.NAME_CLEARANCE_DP
 import dev.zuba.rivian.tile.RING_CLEARANCE_DP
 import dev.zuba.rivian.tile.RING_INSET_DP
 import dev.zuba.rivian.tile.RING_THICKNESS_DP
+import dev.zuba.rivian.tile.RING_TIP_FADE_MILLIS
+import dev.zuba.rivian.tile.TileModel
+import dev.zuba.rivian.tile.buildTile
 import dev.zuba.rivian.tile.rivianTileLayout
 import dev.zuba.rivian.tile.tileName
 import dev.zuba.rivian.ui.MainActivity
 import java.io.File
 import java.time.Clock
+import java.time.Duration
 import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -60,6 +74,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Renders the real tile layout with the real tile renderer, checks the battery ring pixel by
@@ -72,6 +88,9 @@ class TileRenderTest {
 
     /** The schema version of the renderer these tests draw with, as a current watch reports it. */
     private val CURRENT_RENDERER = VersionInfo.Builder().setMajor(1).setMinor(600).build()
+
+    /** One frame of an animation. Divides the fade evenly, so a frame lands exactly on its end. */
+    private val FRAME = Duration.ofMillis(15)
 
     init {
         // Draw through the hardware pipeline so rounded clips match a device.
@@ -91,6 +110,10 @@ class TileRenderTest {
     /**
      * Renders one state on a round screen of [sizeDp] inside a real (simulated) window, so
      * that rounded clipping is drawn the way a device draws it.
+     *
+     * @param animatedFor how long the tile's animations have run when it is captured, or null for
+     *   a watch with animations turned off. Time moves only by this much, so every run draws the
+     *   same frame.
      */
     private fun render(
         state: VehicleViewState,
@@ -98,7 +121,17 @@ class TileRenderTest {
         fontScale: Float = 1f,
         accent: Accent = Accent.DEFAULT,
         renderer: VersionInfo = CURRENT_RENDERER,
+        animatedFor: Duration? = null,
     ): Rendered {
+        // Frames come only when the test moves the clock. Otherwise each frame of an endless
+        // animation asks for the next one, and waiting for the tile to settle would never end.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(FRAME)
+        // What the watch's own setting does to every app, the tile renderer included.
+        ReflectionHelpers.callStaticMethod<Unit>(
+            ValueAnimator::class.java, "setDurationScale",
+            ReflectionHelpers.ClassParameter.from(Float::class.javaPrimitiveType, if (animatedFor == null) 0f else 1f),
+        )
         RuntimeEnvironment.setQualifiers("w${sizeDp}dp-h${sizeDp}dp-round-xhdpi")
         RuntimeEnvironment.setFontScale(fontScale)
         val controller = Robolectric.buildActivity(Activity::class.java)
@@ -138,7 +171,9 @@ class TileRenderTest {
         }
         assertThat(future.isDone).isTrue()
         assertThat(future.get()).isNotNull()
-        shadowOf(Looper.getMainLooper()).idle()
+        // The first frame lays the tile out and is the animation's own start; the rest let it run.
+        shadowOf(Looper.getMainLooper()).idleFor(FRAME)
+        shadowOf(Looper.getMainLooper()).idleFor(animatedFor ?: FRAME)
         assertThat(parent.width).isEqualTo(sizePx)
         assertThat(parent.height).isEqualTo(sizePx)
 
@@ -213,6 +248,142 @@ class TileRenderTest {
         for (angle in listOf(0.0, 0.5, 359.5, 1.0, 359.0)) {
             assertWithMessage("at $angle°").that(isAmber(ringPixel(rendered, angle))).isTrue()
         }
+    }
+
+    // ---- The tip that pulses past the end of the charge while charging ----
+
+    /** Of 255. The tip lies over the track in the same color, which firms up its soft outer pixels a little. */
+    private val REST_TOLERANCE = 24
+
+    private val fade = Duration.ofMillis(RING_TIP_FADE_MILLIS)
+
+    private fun chargingState(pct: Int?) =
+        viewState("r2_charging").copy(ringFraction = pct?.let { it / 100f }, headline = pct?.let { "$it%" } ?: "—")
+
+    /** A charging tile, on a watch with the animation [animatedFor] in, or with animations turned off if null. */
+    private fun charging(pct: Int?, animatedFor: Duration?, sizeDp: Int = 228, accent: Accent = Accent.DEFAULT) = render(
+        chargingState(pct), sizeDp, accent = accent, animatedFor = animatedFor,
+    )
+
+    /** The same tile as [charging] with no tip at all: the ring as it was before there was one. */
+    private fun withoutTip(pct: Int?, sizeDp: Int = 228, accent: Accent = Accent.DEFAULT) = render(
+        chargingState(pct).copy(ringCharging = false), sizeDp, accent = accent,
+    )
+
+    private fun largestDifference(a: Rendered, b: Rendered): Int = pixels(a).zip(pixels(b)).maxOf { (p, q) ->
+        maxOf(abs(Color.red(p) - Color.red(q)), abs(Color.green(p) - Color.green(q)), abs(Color.blue(p) - Color.blue(q)))
+    }
+
+    @Test fun `at full accent the tip is just past the charge and nowhere else`() {
+        for (sizeDp in listOf(192, 204, 228)) for (pct in listOf(0, 34, 62, 98, 99)) {
+            val where = "$pct% at $sizeDp dp"
+            val tip = checkNotNull(ringTip(pct / 100f))
+            val plain = withoutTip(pct, sizeDp)
+            val full = charging(pct, Duration.ZERO, sizeDp)
+            for (share in listOf(0.15f, 0.5f, 0.85f)) {
+                val angle = (tip.startDegrees + tip.sweepDegrees * share).toDouble()
+                assertWithMessage("$where: tip at $angle°").that(close(ringPixel(full, angle), Accent.DEFAULT.argb)).isTrue()
+                assertWithMessage("$where: track at $angle° without it").that(isTrack(ringPixel(plain, angle))).isTrue()
+            }
+            // Every pixel that changed is on the ring and within the tip's own stretch of it.
+            val size = plain.bitmap.width
+            val center = size / 2.0
+            val before = pixels(plain)
+            val after = pixels(full)
+            val changed = before.indices.filter { before[it] != after[it] }
+            assertWithMessage(where).that(changed).isNotEmpty()
+            for (pixel in changed) {
+                val x = pixel % size + 0.5 - center
+                val y = pixel / size + 0.5 - center
+                val fromEdge = (center - hypot(x, y)) / plain.density
+                assertWithMessage("$where: $fromEdge dp from the edge").that(fromEdge).isWithin(RING_THICKNESS_DP / 2 + 0.75).of(RING_INSET_DP + RING_THICKNESS_DP / 2.0)
+                // Half a degree either way is the soft edge of one pixel.
+                val pastStart = (Math.toDegrees(atan2(x, -y)) - tip.startDegrees + 720 + 0.5) % 360
+                assertWithMessage("$where: $pastStart° past the end of the charge").that(pastStart).isAtMost(tip.sweepDegrees + 1.0)
+            }
+        }
+    }
+
+    @Test fun `the tip fades to the track color and back`() {
+        val middle = checkNotNull(ringTip(0.62f)).let { (it.startDegrees + it.sweepDegrees / 2).toDouble() }
+        fun tipAt(time: Duration) = ringPixel(charging(62, time), middle)
+        assertThat(close(tipAt(Duration.ZERO), Accent.DEFAULT.argb)).isTrue()
+        val half = tipAt(Duration.ofMillis(375))
+        assertThat(Color.red(half)).isIn(Range.open(0x3A + 40, 0xFF - 40))
+        assertThat(close(tipAt(fade), 0xFF3A3A38)).isTrue()
+        assertThat(tipAt(fade.plusMillis(375))).isEqualTo(half)
+    }
+
+    @Test fun `at rest, and with animations turned off, a charging ring looks as it does without a tip`() {
+        for (pct in listOf(0, 62, 99, 100, null)) for (accent in listOf(Accent.DEFAULT, Accent.GLACIER_WHITE)) {
+            val plain = withoutTip(pct, accent = accent)
+            val rests = listOf("end of the fade" to charging(pct, fade, accent = accent), "animations off" to charging(pct, null, accent = accent))
+            for ((moment, tile) in rests) {
+                val where = "$pct%, ${accent.label}, $moment"
+                assertWithMessage("$where: largest difference").that(largestDifference(tile, plain)).isAtMost(REST_TOLERANCE)
+                // Along the middle of the stroke there is no soft edge, and only rounding is left.
+                for (angle in 0 until 360) {
+                    val same = close(ringPixel(tile, angle + 0.5), ringPixel(plain, angle + 0.5).toLong(), tolerance = 2)
+                    assertWithMessage("$where: at $angle.5° as without a tip").that(same).isTrue()
+                }
+            }
+        }
+    }
+
+    @Test fun `a full or unknown charge has no tip to pulse`() {
+        for (pct in listOf(100, null)) {
+            assertWithMessage("$pct").that(pixels(charging(pct, Duration.ZERO))).isEqualTo(pixels(withoutTip(pct)))
+        }
+    }
+
+    /** The colors of the ring's arcs in one layout of a tile, bottom one first. */
+    private fun ringColors(entry: TimelineEntry): List<ColorProp> {
+        val ring = (checkNotNull(entry.layout?.root) as Box).contents.first() as Box
+        return ring.contents.flatMap { (it as Arc).contents }.map { checkNotNull((it as ArcLine).color) }
+    }
+
+    @Test fun `the stale fallback has no tip, so the pulse ends when the data goes stale`() {
+        val state = viewState("r2_charging")
+        val stale = runBlocking {
+            val backend = DemoBackend(Clock.fixed(NOW, ZoneOffset.UTC), InMemoryDemoSettingsStore(DemoSettings(scenarioId = "r2_charging", server = DemoBackend.DEMO_SERVER)))
+            ViewStateReducer.reduce(backend.cached(), CommandStatus.Idle, checkNotNull(state.staleAt), true, UTC_FORMATTER)
+        }
+        assertThat(state.ringCharging).isTrue()
+        assertThat(stale.ringCharging).isFalse()
+        assertThat(stale.ringFraction).isEqualTo(state.ringFraction)
+
+        val activity = Robolectric.buildActivity(Activity::class.java).get()
+        val device = DeviceParametersBuilders.DeviceParameters.Builder()
+            .setScreenWidthDp(228).setScreenHeightDp(228).setScreenDensity(2f)
+            .setScreenShape(DeviceParametersBuilders.SCREEN_SHAPE_ROUND)
+            .setDevicePlatform(DeviceParametersBuilders.DEVICE_PLATFORM_WEAR_OS)
+            .setRendererSchemaVersion(CURRENT_RENDERER)
+            .build()
+        lateinit var entries: List<TimelineEntry>
+        materialScopeWithResources(activity, ProtoLayoutScope(), device, allowDynamicTheme = false) {
+            val model = TileModel(state, stale, emptyMap(), "r:preview", Accent.DEFAULT, null)
+            entries = checkNotNull(buildTile(model, NOW, ComponentName(activity, MainActivity::class.java)).tileTimeline).timelineEntries
+            // The scope hands back a layout, not a tile, so the tile is kept on the side.
+            checkNotNull(entries.first().layout?.root)
+        }
+        val (live, fallback) = entries
+        // Track, tip, charge; only the tip has an animated color, and it rests on the track's.
+        assertThat(ringColors(live).map { it.dynamicValue != null }).containsExactly(false, true, false).inOrder()
+        assertThat(ringColors(live)[1].argb).isEqualTo(ringColors(live)[0].argb)
+        assertThat(ringColors(fallback).map { it.dynamicValue != null }).containsExactly(false, false).inOrder()
+
+        val end = checkNotNull(ringTip(state.ringFraction)).startDegrees.toDouble()
+        assertThat(isTrack(ringPixel(render(stale, 228, animatedFor = Duration.ZERO), end + 4))).isTrue()
+    }
+
+    @Test fun `a sheet of the charging ring at full accent, halfway and at rest is written`() {
+        val moments = listOf("full accent" to Duration.ZERO, "halfway" to Duration.ofMillis(375), "at rest" to fade)
+        val tiles = listOf(0, 34, 62, 99).flatMap { pct ->
+            moments.map { (label, time) -> "$pct%, $label" to charging(pct, time).bitmap }
+        } + listOf(Accent.RIVIAN_BLUE, Accent.RED_CANYON, Accent.GLACIER_WHITE).map {
+            "${it.label}, full accent" to charging(62, Duration.ZERO, accent = it).bitmap
+        }
+        save(contactSheet(tiles, columns = 6), "contact-sheet-charging")
     }
 
     private fun close(pixel: Int, argb: Long, tolerance: Int = 6): Boolean {
