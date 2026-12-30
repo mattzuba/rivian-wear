@@ -464,5 +464,6 @@ immediately.
 **What has been tried.** These steps follow a setup that was done on Home Assistant OS with
 Core 2026.12.2, integration 2.1.0 and an R2. The steps for undoing have been checked offline
 only. The Wi-Fi and cellular sensors were enabled on that setup and the Connectivity screen
-was used on the watch. The tire pressures and the doors have not been tried on a vehicle.
+was used on the watch. The Tires and Doors screens were used with an R2 as well; a real tire
+warning has not been seen.
 [compatibility.md](compatibility.md) has the details.
