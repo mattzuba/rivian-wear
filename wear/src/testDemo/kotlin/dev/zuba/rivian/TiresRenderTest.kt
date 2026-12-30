@@ -1,68 +1,20 @@
 package dev.zuba.rivian
 
-import android.app.Activity
-import android.content.Context
-import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapShader
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Rect as AndroidRect
-import android.graphics.Shader
-import android.os.Handler
-import android.os.Looper
-import android.view.PixelCopy
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.hasScrollToNodeAction
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performSemanticsAction
-import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
-import androidx.wear.compose.material3.AppScaffold
-import androidx.wear.compose.material3.MaterialTheme
-import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
-import dev.zuba.rivian.demo.DemoBackend
-import dev.zuba.rivian.demo.DemoScenarios
 import dev.zuba.rivian.domain.Accent
-import dev.zuba.rivian.domain.CommandStatus
 import dev.zuba.rivian.domain.PressureUnit
-import dev.zuba.rivian.domain.SetupState
 import dev.zuba.rivian.domain.TirePosition
 import dev.zuba.rivian.domain.TireStatus
-import dev.zuba.rivian.domain.VehicleData
-import dev.zuba.rivian.domain.VehicleSnapshot
-import dev.zuba.rivian.domain.VehicleViewState
-import dev.zuba.rivian.domain.ViewStateReducer
-import dev.zuba.rivian.testing.NOW
-import dev.zuba.rivian.testing.UTC_FORMATTER
-import dev.zuba.rivian.ui.MainActivity
 import dev.zuba.rivian.ui.TiresContent
 import dev.zuba.rivian.ui.VEHICLE_DRAWING_TAG
-import java.io.File
-import java.time.Duration
-import kotlin.math.abs
-import kotlin.math.hypot
 import kotlinx.coroutines.runBlocking
-import org.junit.After
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 
 /**
@@ -72,28 +24,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class TiresRenderTest {
-
-    @get:Rule val compose = createEmptyComposeRule()
-
-    private val outDir = File(System.getProperty("tilePreviewDir") ?: "build/outputs/tile-previews")
-
-    init {
-        System.setProperty("robolectric.pixelCopyRenderMode", "hardware")
-    }
-
-    /** An accent no other part of the screen could be mistaken for, and the fixed color of warnings. */
-    private val ACCENT = Color.Magenta
-    private val AMBER = Color(0xFFFFB300)
-
-    private fun Int.toColor() = Color(this)
-
-    @After fun resetFont() = RuntimeEnvironment.setFontScale(1f)
-
-    private fun viewState(snapshot: VehicleSnapshot): VehicleViewState =
-        ViewStateReducer.reduce(VehicleData(SetupState.CONFIGURED, snapshot, lastReadAt = NOW), CommandStatus.Idle, NOW, true, UTC_FORMATTER)
-
-    private fun snapshot(id: String): VehicleSnapshot = DemoScenarios.byId(id).also { assertThat(it.id).isEqualTo(id) }.snapshot!!
+class TiresRenderTest : ScreenRenderTest() {
 
     /** Everything as wide and as tall as it can be: three digits, and a verdict of two words on every tire. */
     private val worst = snapshot("r1t_gen1").copy(
@@ -102,68 +33,6 @@ class TiresRenderTest {
         tireStatuses = TirePosition.entries.associateWith { TireStatus.WARNING_HARD },
     )
     private val punctures = worst.copy(tireStatuses = TirePosition.entries.associateWith { TireStatus.WARNING_PUNCTURE })
-
-    private fun screen(sizeDp: Int, fontScale: Float) {
-        RuntimeEnvironment.setQualifiers("w${sizeDp}dp-h${sizeDp}dp-round-xhdpi")
-        RuntimeEnvironment.setFontScale(fontScale)
-    }
-
-    private fun settle() = repeat(10) {
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
-        compose.waitForIdle()
-    }
-
-    /** Draws the tire screen alone, as it opens, and hands it to [check] with the screen's density. */
-    private fun onTireScreen(state: VehicleViewState, sizeDp: Int, fontScale: Float, check: (Activity, Float) -> Unit) {
-        screen(sizeDp, fontScale)
-        val controller = Robolectric.buildActivity(ComponentActivity::class.java)
-        val activity = controller.get()
-        activity.setTheme(android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        controller.create()
-        activity.setContent {
-            MaterialTheme(MaterialTheme.colorScheme.copy(primary = ACCENT, background = Color.Black, onBackground = Color.White)) {
-                AppScaffold { TiresContent(state) }
-            }
-        }
-        controller.start().resume().visible()
-        settle()
-        val density = activity.resources.displayMetrics.density
-        assertThat(activity.window.decorView.width).isEqualTo((sizeDp * density).toInt())
-        check(activity, density)
-        controller.pause().stop().destroy()
-    }
-
-    /** The screen as it looks now. */
-    private fun shot(activity: Activity): Bitmap {
-        val view = activity.window.decorView
-        val shot = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        var copied = -1
-        PixelCopy.request(activity.window, AndroidRect(0, 0, view.width, view.height), shot, { copied = it }, Handler(Looper.getMainLooper()))
-        shadowOf(Looper.getMainLooper()).idle()
-        assertThat(copied).isEqualTo(PixelCopy.SUCCESS)
-        return shot
-    }
-
-    /** Writes [shot] as the round screen it is; the corners stay transparent, so the watch's shape is obvious. */
-    private fun save(shot: Bitmap, name: String) {
-        val round = Bitmap.createBitmap(shot.width, shot.height, Bitmap.Config.ARGB_8888)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(shot, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
-        Canvas(round).drawCircle(shot.width / 2f, shot.height / 2f, shot.width / 2f, paint)
-        outDir.mkdirs()
-        File(outDir, "$name.png").outputStream().use { round.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    }
-
-    /** Where a node is on the screen, in dp. */
-    private fun SemanticsNodeInteraction.box(density: Float): Rect = fetchSemanticsNode().run {
-        // The whole node, not only the part that is visible.
-        Rect(positionInRoot, Offset(positionInRoot.x + size.width, positionInRoot.y + size.height))
-    }.let { Rect(it.left / density, it.top / density, it.right / density, it.bottom / density) }
-
-    /** The least distance in dp between the corners of [box] and the edge of a round screen. */
-    private fun clearance(box: Rect, sizeDp: Int): Float {
-        val center = sizeDp / 2f
-        return center - listOf(box.topLeft, box.topRight, box.bottomLeft, box.bottomRight).maxOf { hypot(it.x - center, it.y - center) }
-    }
 
     @Test fun `every figure is clear of the round edge, the vehicle and the others, at every size and font`() {
         val cases = mapOf(
@@ -175,7 +44,7 @@ class TiresRenderTest {
             val state = viewState(snapshot)
             val tires = state.tires!!
             val where = "$id at $sizeDp dp, font x$fontScale"
-            onTireScreen(state, sizeDp, fontScale) { activity, density ->
+            onScreen({ TiresContent(state) }, sizeDp, fontScale) { activity, density ->
                 save(shot(activity), "tires-screen_${id}_${sizeDp}dp_x$fontScale")
                 val vehicle = compose.onNodeWithTag(VEHICLE_DRAWING_TAG).box(density)
                 val labels = tires.tires.map { it to compose.onNodeWithContentDescription(it.spoken).box(density) }
@@ -203,7 +72,7 @@ class TiresRenderTest {
         fun heights(status: TireStatus, sizeDp: Int, fontScale: Float): List<Float> {
             val state = viewState(worst.copy(tireStatuses = TirePosition.entries.associateWith { status }))
             var heights = emptyList<Float>()
-            onTireScreen(state, sizeDp, fontScale) { _, density ->
+            onScreen({ TiresContent(state) }, sizeDp, fontScale) { _, density ->
                 heights = state.tires!!.tires.map { compose.onNodeWithContentDescription(it.spoken).box(density).height }
             }
             return heights
@@ -216,12 +85,9 @@ class TiresRenderTest {
     }
 
     @Test fun `only a warned tire is amber, and the accent is used nowhere`() {
-        fun near(pixel: Int, color: Color) = pixel.toColor().let {
-            abs(it.red - color.red) < 0.03f && abs(it.green - color.green) < 0.03f && abs(it.blue - color.blue) < 0.03f
-        }
         for ((id, warned) in listOf("r2_parked_hot" to null, "tires_warning" to TirePosition.REAR_LEFT, "tires_puncture" to TirePosition.FRONT_RIGHT)) {
             val state = viewState(snapshot(id))
-            onTireScreen(state, 228, 1f) { activity, density ->
+            onScreen({ TiresContent(state) }, 228, 1f) { activity, density ->
                 val shot = shot(activity)
                 val vehicle = compose.onNodeWithTag(VEHICLE_DRAWING_TAG).box(density)
                 for (tire in state.tires!!.tires) {
@@ -240,42 +106,18 @@ class TiresRenderTest {
         }
     }
 
-    private val context: Context = ApplicationProvider.getApplicationContext()
-    private val backend = context.container.repository as DemoBackend
-
-    /** Opens Details with the whole Tires button on screen. */
-    private fun onTiresButton(id: String, sizeDp: Int, fontScale: Float, check: (Activity, Float) -> Unit) {
-        screen(sizeDp, fontScale)
-        runBlocking { backend.selectScenario(id) }
-        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
-            // A watch has no action bar; this simulated device adds one.
-            scenario.onActivity { it.actionBar?.hide() }
-            settle()
-            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tires"))
-            // That leaves the button at the bottom edge. Bring it up to where it can be seen whole.
-            compose.onNode(hasScrollToNodeAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, sizeDp * 0.6f) }
-            settle()
-            lateinit var activity: Activity
-            scenario.onActivity { activity = it }
-            check(activity, activity.resources.displayMetrics.density)
-        }
-    }
-
     @Test fun `the Tires button is drawn in Details`() {
         for (id in listOf("r2_parked_hot", "tires_warning", "tires_puncture")) for ((sizeDp, fontScale) in listOf(192 to 1f, 192 to 1.3f, 228 to 1f)) {
-            onTiresButton(id, sizeDp, fontScale) { activity, _ -> save(shot(activity), "tires-button_${id}_${sizeDp}dp_x$fontScale") }
+            onDetailsButton("Tires", id, sizeDp, fontScale) { activity, _ -> save(shot(activity), "tires-button_${id}_${sizeDp}dp_x$fontScale") }
         }
     }
 
     @Test fun `the Tires button's icon takes the accent, and its warning stays amber`() {
         // The default accent is the warning's own amber, so only another one can tell them apart.
         val accent = Color(Accent.RIVIAN_BLUE.argb)
-        fun near(pixel: Int, color: Color) = pixel.toColor().let {
-            abs(it.red - color.red) < 0.03f && abs(it.green - color.green) < 0.03f && abs(it.blue - color.blue) < 0.03f
-        }
         try {
             runBlocking { context.container.accents.set(Accent.RIVIAN_BLUE) }
-            for ((id, warned) in listOf("r2_parked_hot" to false, "tires_warning" to true)) onTiresButton(id, 228, 1f) { activity, density ->
+            for ((id, warned) in listOf("r2_parked_hot" to false, "tires_warning" to true)) onDetailsButton("Tires", id, 228, 1f) { activity, density ->
                 val shot = shot(activity)
                 save(shot, "tires-button_${id}_228dp_x1.0_blue")
                 val button = compose.onNodeWithText("Tires").box(density)

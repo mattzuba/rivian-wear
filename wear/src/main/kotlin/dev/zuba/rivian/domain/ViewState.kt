@@ -41,7 +41,7 @@ data class ConnectivityUi(
     val cellular: List<DetailRow>,
 )
 
-/** Which outline the tire screen draws. */
+/** Which outline the tire and door screens draw. */
 enum class BodyShape { SUV, PICKUP }
 
 /** One tire, ready to draw. */
@@ -71,6 +71,33 @@ data class TiresUi(
     val tires: List<TireUi>,
 )
 
+/** Everything on the door screen that opens, in the order it is listed. */
+enum class Opening { FRONT_LEFT_DOOR, FRONT_RIGHT_DOOR, REAR_LEFT_DOOR, REAR_RIGHT_DOOR, FRUNK, REAR }
+
+/** One door, the frunk or the rear, ready to draw. */
+data class OpeningUi(
+    val opening: Opening,
+    /** Its name where its place beside the vehicle does not already say which one it is: "Frunk", "Liftgate". Null for a door. */
+    val caption: String?,
+    /** "Open", "Closed", "Opening…", "Closing…", or "—" when it was not reported. */
+    val text: String,
+    /** False means [text] is "—": draw it closed but dimmed, because nobody said that it is. */
+    val reported: Boolean,
+    /** Open or moving. A state, not a warning, also on a locked vehicle. */
+    val open: Boolean,
+    /** The whole thing in words, e.g. "Front left door, open". */
+    val spoken: String,
+)
+
+/** What is open on the vehicle, as it last reported it; not live, like [ConnectivityUi]. */
+data class DoorsUi(
+    /** One short line for the button that opens the screen. */
+    val summary: String,
+    val body: BodyShape,
+    /** The four doors, the frunk, and the rear if the vehicle has one, in [Opening] order. */
+    val openings: List<OpeningUi>,
+)
+
 /**
  * Renderer-independent description of what to show. The tile and the Compose screens
  * both draw this and add no logic of their own.
@@ -95,6 +122,8 @@ data class VehicleViewState(
     val connectivity: ConnectivityUi? = null,
     /** Null when no tire pressure and no tire status is reported: no button, no screen. */
     val tires: TiresUi? = null,
+    /** Null when none of the four doors is reported, whatever the frunk and rear say: no button, no screen. */
+    val doors: DoorsUi? = null,
     /** Why controls are status only, when that needs explaining on the details screen. */
     val controlsNote: String?,
     /** When this state must be replaced by its stale fallback even if nothing redraws it. */
@@ -198,6 +227,7 @@ object ViewStateReducer {
             details = snapshot?.let(::detailRows).orEmpty(),
             connectivity = snapshot?.let(::connectivity),
             tires = snapshot?.let(::tires),
+            doors = snapshot?.let(::doors),
             controlsNote = controlsNote,
             staleAt = readAt?.takeIf { !readIsOld }?.plus(STALE_AFTER),
             contentDescription = buildString {
@@ -377,6 +407,8 @@ object ViewStateReducer {
         else -> null
     }
 
+    private fun bodyShape(s: VehicleSnapshot): BodyShape = if (s.rearKind == RearKind.TAILGATE) BodyShape.PICKUP else BodyShape.SUV
+
     /** All four tires, or null when nothing at all is reported about any of them. */
     private fun tires(s: VehicleSnapshot): TiresUi? {
         val unit = s.tireUnit
@@ -412,7 +444,7 @@ object ViewStateReducer {
             title = if (unit != null && pressures.isNotEmpty()) "Tires · ${unit.label}" else "Tires",
             summary = summary,
             warning = warned.isNotEmpty(),
-            body = if (s.rearKind == RearKind.TAILGATE) BodyShape.PICKUP else BodyShape.SUV,
+            body = bodyShape(s),
             tires = tires,
         )
     }
@@ -437,6 +469,56 @@ object ViewStateReducer {
         PressureUnit.PSI, PressureUnit.KPA -> "${Math.round(pressure)}"
         PressureUnit.BAR -> Math.round(pressure * 10).let { "${it / 10}.${it % 10}" }
     }
+
+    /** Everything that opens, or null when none of the four doors is reported, as from an older package. */
+    private fun doors(s: VehicleSnapshot): DoorsUi? {
+        val doors = listOf(
+            opening(Opening.FRONT_LEFT_DOOR, "Front left", s.doors[DoorPosition.FRONT_LEFT]),
+            opening(Opening.FRONT_RIGHT_DOOR, "Front right", s.doors[DoorPosition.FRONT_RIGHT]),
+            opening(Opening.REAR_LEFT_DOOR, "Rear left", s.doors[DoorPosition.REAR_LEFT]),
+            opening(Opening.REAR_RIGHT_DOOR, "Rear right", s.doors[DoorPosition.REAR_RIGHT]),
+        )
+        if (doors.none { (_, door) -> door.reported }) return null
+
+        val rear = when (s.rearKind) {
+            RearKind.LIFTGATE -> opening(Opening.REAR, "Liftgate", s.rearState)
+            RearKind.TAILGATE -> opening(Opening.REAR, "Tailgate", s.rearState)
+            RearKind.NONE -> null
+        }
+        val all = doors + listOfNotNull(opening(Opening.FRUNK, "Frunk", s.frunkState), rear)
+        val open = all.filter { (_, it) -> it.open }
+        val summary = when {
+            open.size == 1 -> open.single().let { (name, it) -> "$name ${stateWord(it.text)}" }
+            open.isNotEmpty() -> "${open.size} open"
+            // "All closed" vouches for every one of them, so each must have been reported closed.
+            all.any { (_, it) -> !it.reported } -> "Some not reported"
+            else -> "All closed"
+        }
+        return DoorsUi(summary, bodyShape(s), all.map { (_, it) -> it })
+    }
+
+    /** [name] with what to draw for it. A door is only ever open or closed; the frunk and rear can also be moving. */
+    private fun opening(opening: Opening, name: String, state: ClosureState?): Pair<String, OpeningUi> {
+        val isDoor = opening != Opening.FRUNK && opening != Opening.REAR
+        val text = when (state) {
+            ClosureState.OPEN -> "Open"
+            ClosureState.CLOSED -> "Closed"
+            ClosureState.OPENING -> "Opening…"
+            ClosureState.CLOSING -> "Closing…"
+            ClosureState.UNKNOWN, ClosureState.UNAVAILABLE, null -> null
+        }
+        return name to OpeningUi(
+            opening = opening,
+            caption = if (isDoor) null else name,
+            text = text ?: "—",
+            reported = text != null,
+            open = text != null && state != ClosureState.CLOSED,
+            spoken = (if (isDoor) "$name door" else name) + ", " + (text?.let(::stateWord) ?: "not reported"),
+        )
+    }
+
+    /** "Opening…" within a phrase. */
+    private fun stateWord(text: String): String = text.removeSuffix("…").lowercase(Locale.US)
 
     private fun formatMinutes(minutes: Int): String =
         if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"

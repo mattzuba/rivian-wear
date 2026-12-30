@@ -32,6 +32,7 @@ private object Routes {
     const val SETTINGS = "settings"
     const val EXTRA = "extra"
     const val CONNECTIVITY = "connectivity"
+    const val DOORS = "doors"
     const val TIRES = "tires"
     const val ACCENT = "accent"
     const val CONFIRM = "confirm/{control}?fromTile={fromTile}"
@@ -84,11 +85,13 @@ fun RivianWearApp(container: AppContainer, request: NavRequest) {
                         onSetup = { navController.navigate(Routes.SETUP) },
                         onSettings = { navController.navigate(Routes.SETTINGS) },
                         onConnectivity = { navController.navigate(Routes.CONNECTIVITY) },
+                        onDoors = { navController.navigate(Routes.DOORS) },
                         onTires = { navController.navigate(Routes.TIRES) },
                     )
                 }
-                // Reached only from Details. No intent from outside the app can name either.
+                // Reached only from Details. No intent from outside the app can name one of them.
                 composable(Routes.CONNECTIVITY) { ConnectivityScreen(viewModel) }
+                composable(Routes.DOORS) { DoorsScreen(viewModel) }
                 composable(Routes.TIRES) { TiresScreen(viewModel) }
                 composable(
                     route = Routes.CONFIRM,

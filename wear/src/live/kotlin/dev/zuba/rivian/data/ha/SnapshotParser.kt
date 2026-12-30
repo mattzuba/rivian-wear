@@ -3,6 +3,7 @@ package dev.zuba.rivian.data.ha
 import dev.zuba.rivian.domain.ChargeState
 import dev.zuba.rivian.domain.ClosureState
 import dev.zuba.rivian.domain.DistanceUnit
+import dev.zuba.rivian.domain.DoorPosition
 import dev.zuba.rivian.domain.HeatLevel
 import dev.zuba.rivian.domain.LockState
 import dev.zuba.rivian.domain.PressureUnit
@@ -117,6 +118,9 @@ object SnapshotParser {
             // A figure without its unit could be anything, so it is not a reading.
             tirePressures = if (tireUnit == null) emptyMap() else reportedTires { attrs.number(pressureKey(it))?.takeIf(tireUnit::holds) },
             tireStatuses = reportedTires { position -> attrs.text(statusKey(position))?.let(TireStatus::fromWire) },
+            doors = buildMap {
+                for (position in DoorPosition.entries) attrs.text(doorKey(position))?.let(::doorState)?.let { put(position, it) }
+            },
         )
     }
 
@@ -161,6 +165,7 @@ object SnapshotParser {
         snapshot.tireUnit?.let { attrs.put("tire_unit", it.label) }
         snapshot.tirePressures.forEach { (position, pressure) -> attrs.put(pressureKey(position), pressure) }
         snapshot.tireStatuses.forEach { (position, status) -> attrs.put(statusKey(position), status.wire) }
+        snapshot.doors.forEach { (position, state) -> attrs.put(doorKey(position), state.name.lowercase()) }
         return JSONObject()
             .put("state", snapshot.health.name.lowercase())
             .put("attributes", attrs)
@@ -200,6 +205,13 @@ object SnapshotParser {
         else -> ClosureState.UNKNOWN
     }
 
+    /** A door is open or closed. Any other word is "not reported", so it can never be mistaken for closed. */
+    private fun doorState(value: String): ClosureState? = when (value) {
+        "open" -> ClosureState.OPEN
+        "closed" -> ClosureState.CLOSED
+        else -> null
+    }
+
     private fun chargeState(value: String): ChargeState = when (value) {
         "unplugged" -> ChargeState.UNPLUGGED
         "plugged_idle" -> ChargeState.PLUGGED_IDLE
@@ -218,6 +230,7 @@ object SnapshotParser {
         else -> null
     }
 
+    private fun doorKey(position: DoorPosition) = "door_${position.wire}"
     private fun pressureKey(position: TirePosition) = "tire_${position.wire}"
     private fun statusKey(position: TirePosition) = "tire_${position.wire}_status"
 

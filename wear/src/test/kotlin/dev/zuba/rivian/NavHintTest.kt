@@ -21,6 +21,7 @@ class NavHintTest {
         assertThat(NavHint.parse("../../etc", "LOCK")).isEqualTo(NavHint.Details)
         // Screens that exist only inside the app cannot be named from outside it.
         assertThat(NavHint.parse("connectivity", null)).isEqualTo(NavHint.Details)
+        assertThat(NavHint.parse("doors", null)).isEqualTo(NavHint.Details)
         assertThat(NavHint.parse("tires", null)).isEqualTo(NavHint.Details)
         assertThat(NavHint.parse("settings", null)).isEqualTo(NavHint.Details)
     }

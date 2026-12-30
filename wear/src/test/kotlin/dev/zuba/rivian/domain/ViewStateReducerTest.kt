@@ -1,6 +1,7 @@
 package dev.zuba.rivian.domain
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import dev.zuba.rivian.testing.NOW
 import dev.zuba.rivian.testing.UTC_FORMATTER
 import dev.zuba.rivian.testing.r2
@@ -380,6 +381,168 @@ class ViewStateReducerTest {
         val stale = reduce(fresh(tired().copy(health = VehicleHealth.STALE)))
         assertThat(stale.tires).isEqualTo(tiresOf(tired()))
         assertThat(stale.status).isEqualTo(StatusLine("Vehicle data stale", warning = true))
+    }
+
+    private val allClosed = DoorPosition.entries.associateWith { ClosureState.CLOSED }
+
+    private fun doored(
+        s: VehicleSnapshot = r2(),
+        doors: Map<DoorPosition, ClosureState> = allClosed,
+        frunk: ClosureState? = ClosureState.CLOSED,
+        rear: ClosureState? = ClosureState.CLOSED,
+    ) = s.copy(doors = doors, frunkState = frunk, rearState = rear)
+
+    private fun doorsOf(s: VehicleSnapshot) = reduce(fresh(s)).doors
+
+    @Test fun `doors list the four doors, the frunk and the rear, each at its own place`() {
+        val state = doorsOf(
+            doored(
+                doors = mapOf(
+                    DoorPosition.FRONT_LEFT to ClosureState.CLOSED, DoorPosition.FRONT_RIGHT to ClosureState.OPEN,
+                    DoorPosition.REAR_RIGHT to ClosureState.CLOSED,
+                ),
+                frunk = ClosureState.OPENING,
+            ),
+        )
+        assertThat(state).isEqualTo(
+            DoorsUi(
+                summary = "2 open",
+                body = BodyShape.SUV,
+                openings = listOf(
+                    OpeningUi(Opening.FRONT_LEFT_DOOR, null, "Closed", reported = true, open = false, spoken = "Front left door, closed"),
+                    OpeningUi(Opening.FRONT_RIGHT_DOOR, null, "Open", reported = true, open = true, spoken = "Front right door, open"),
+                    OpeningUi(Opening.REAR_LEFT_DOOR, null, "—", reported = false, open = false, spoken = "Rear left door, not reported"),
+                    OpeningUi(Opening.REAR_RIGHT_DOOR, null, "Closed", reported = true, open = false, spoken = "Rear right door, closed"),
+                    OpeningUi(Opening.FRUNK, "Frunk", "Opening…", reported = true, open = true, spoken = "Frunk, opening"),
+                    OpeningUi(Opening.REAR, "Liftgate", "Closed", reported = true, open = false, spoken = "Liftgate, closed"),
+                ),
+            ),
+        )
+    }
+
+    @Test fun `each door follows its own reading`() {
+        val expected = mapOf(
+            DoorPosition.FRONT_LEFT to (Opening.FRONT_LEFT_DOOR to "Front left open"),
+            DoorPosition.FRONT_RIGHT to (Opening.FRONT_RIGHT_DOOR to "Front right open"),
+            DoorPosition.REAR_LEFT to (Opening.REAR_LEFT_DOOR to "Rear left open"),
+            DoorPosition.REAR_RIGHT to (Opening.REAR_RIGHT_DOOR to "Rear right open"),
+        )
+        assertThat(expected.keys).containsExactlyElementsIn(DoorPosition.entries)
+        for ((position, words) in expected) {
+            val state = doorsOf(doored(doors = allClosed + (position to ClosureState.OPEN)))!!
+            assertThat(state.openings.filter { it.open }.map { it.opening }).containsExactly(words.first)
+            assertThat(state.summary).isEqualTo(words.second)
+        }
+    }
+
+    @Test fun `with none of the four doors reported there are no doors at all`() {
+        // An older Home Assistant package reports the frunk and the rear, and nothing about doors.
+        assertThat(doorsOf(r2())).isNull()
+        assertThat(doorsOf(doored(doors = emptyMap(), frunk = ClosureState.OPEN, rear = ClosureState.OPEN))).isNull()
+        for (state in listOf(ClosureState.UNKNOWN, ClosureState.UNAVAILABLE)) {
+            assertThat(doorsOf(doored(doors = DoorPosition.entries.associateWith { state }))).isNull()
+        }
+        assertThat(reduce(fresh(null, ReadIssue.MISSING_PACKAGE)).doors).isNull()
+        assertThat(reduce(VehicleData()).doors).isNull()
+        assertThat(reduce(fresh(doored()).copy(setup = SetupState.NOT_CONFIGURED)).doors).isNull()
+        // Any one of them is enough.
+        for (position in DoorPosition.entries) assertThat(doorsOf(doored(doors = mapOf(position to ClosureState.CLOSED)))).isNotNull()
+    }
+
+    @Test fun `every state of a door, the frunk and the rear has its text, its drawing and its spoken words`() {
+        class Expected(val text: String, val open: Boolean, val spoken: String, val button: String)
+        val states = mapOf(
+            ClosureState.OPEN to Expected("Open", true, "open", "open"),
+            ClosureState.OPENING to Expected("Opening…", true, "opening", "opening"),
+            ClosureState.CLOSING to Expected("Closing…", true, "closing", "closing"),
+            ClosureState.CLOSED to Expected("Closed", false, "closed", "All closed"),
+            ClosureState.UNKNOWN to Expected("—", false, "not reported", "Some not reported"),
+            ClosureState.UNAVAILABLE to Expected("—", false, "not reported", "Some not reported"),
+            null to Expected("—", false, "not reported", "Some not reported"),
+        )
+        assertThat(states.keys).containsAtLeastElementsIn(ClosureState.entries)
+        for ((state, expected) in states) {
+            val door = doorsOf(doored(doors = if (state == null) allClosed - DoorPosition.REAR_LEFT else allClosed + (DoorPosition.REAR_LEFT to state)))!!
+            val frunk = doorsOf(doored(frunk = state))!!
+            val liftgate = doorsOf(doored(rear = state))!!
+            val tailgate = doorsOf(doored(rear = state).copy(rearKind = RearKind.TAILGATE))!!
+            for ((doors, opening, names) in listOf(
+                Triple(door, Opening.REAR_LEFT_DOOR, "Rear left door" to "Rear left"),
+                Triple(frunk, Opening.FRUNK, "Frunk" to "Frunk"),
+                Triple(liftgate, Opening.REAR, "Liftgate" to "Liftgate"),
+                Triple(tailgate, Opening.REAR, "Tailgate" to "Tailgate"),
+            )) {
+                val (spokenName, buttonName) = names
+                val it = doors.openings.single { it.opening == opening }
+                assertWithMessage("$opening $state").that(it.text).isEqualTo(expected.text)
+                assertWithMessage("$opening $state").that(it.open).isEqualTo(expected.open)
+                assertWithMessage("$opening $state").that(it.reported).isEqualTo(expected.text != "—")
+                assertWithMessage("$opening $state").that(it.spoken).isEqualTo("$spokenName, ${expected.spoken}")
+                assertWithMessage("$opening $state").that(doors.summary).isEqualTo(if (expected.open) "$buttonName ${expected.button}" else expected.button)
+                assertWithMessage("$opening $state, the others").that(doors.openings.filter { it.opening != opening }.map { it.text }.toSet()).containsExactly("Closed")
+            }
+        }
+    }
+
+    @Test fun `the button counts what is open, and that comes before what is missing`() {
+        fun summary(s: VehicleSnapshot) = doorsOf(s)!!.summary
+        val open = ClosureState.OPEN
+        val two = allClosed + (DoorPosition.FRONT_LEFT to open) + (DoorPosition.REAR_RIGHT to open)
+        assertThat(summary(doored(doors = two))).isEqualTo("2 open")
+        assertThat(summary(doored(doors = two, rear = ClosureState.CLOSING))).isEqualTo("3 open")
+        assertThat(summary(doored(doors = DoorPosition.entries.associateWith { open }, frunk = open, rear = open))).isEqualTo("6 open")
+        // One open while another is not reported.
+        assertThat(summary(doored(doors = mapOf(DoorPosition.FRONT_LEFT to open)))).isEqualTo("Front left open")
+        assertThat(summary(doored(frunk = null, rear = open))).isEqualTo("Liftgate open")
+        assertThat(summary(doored(doors = two - DoorPosition.REAR_LEFT, frunk = null))).isEqualTo("2 open")
+    }
+
+    @Test fun `all closed is said only when every single one was reported closed`() {
+        val states = listOf(null) + ClosureState.entries
+        // Every state of one door, the frunk and the rear together, for a vehicle with and without a rear opening.
+        for (kind in RearKind.entries) for (door in states) for (frunk in states) for (rear in states) {
+            val doors = if (door == null) allClosed - DoorPosition.FRONT_RIGHT else allClosed + (DoorPosition.FRONT_RIGHT to door)
+            val state = doorsOf(doored(doors = doors, frunk = frunk, rear = rear).copy(rearKind = kind))!!
+            val shown = listOfNotNull(door ?: ClosureState.UNKNOWN, frunk ?: ClosureState.UNKNOWN, (rear ?: ClosureState.UNKNOWN).takeIf { kind != RearKind.NONE })
+            assertWithMessage("$kind $door $frunk $rear").that(state.summary == "All closed").isEqualTo(shown.all { it == ClosureState.CLOSED })
+            assertThat(state.summary == "All closed").isEqualTo(state.openings.all { it.text == "Closed" })
+        }
+        for (missing in DoorPosition.entries) assertThat(doorsOf(doored(doors = allClosed - missing))!!.summary).isEqualTo("Some not reported")
+    }
+
+    @Test fun `the rear is named after the model, and a vehicle without one has no rear entry`() {
+        val liftgate = doorsOf(doored())!!
+        assertThat(liftgate.body).isEqualTo(BodyShape.SUV)
+        assertThat(liftgate.openings.last().caption).isEqualTo("Liftgate")
+        val tailgate = doorsOf(doored().copy(rearKind = RearKind.TAILGATE))!!
+        assertThat(tailgate.body).isEqualTo(BodyShape.PICKUP)
+        assertThat(tailgate.openings.last().caption).isEqualTo("Tailgate")
+        val none = doorsOf(doored(rear = null).copy(rearKind = RearKind.NONE))!!
+        assertThat(none.body).isEqualTo(BodyShape.SUV)
+        assertThat(none.openings.map { it.opening }).containsExactlyElementsIn(Opening.entries - Opening.REAR).inOrder()
+        // Not missing: there is nothing to report.
+        assertThat(none.summary).isEqualTo("All closed")
+    }
+
+    @Test fun `doors change nothing else on any screen, also when open on a locked vehicle`() {
+        val open = DoorPosition.entries.associateWith { ClosureState.OPEN }
+        for (snapshot in listOf(r2(), r2Comfort(), r2(lock = LockState.UNLOCKED))) for (doors in listOf(allClosed, open, allClosed - DoorPosition.REAR_LEFT)) {
+            val state = reduce(fresh(snapshot.copy(doors = doors)))
+            assertThat(state.doors).isNotNull()
+            // Controls, tile controls, status, headline, details and the spoken description among them.
+            assertThat(state.copy(doors = null)).isEqualTo(reduce(fresh(snapshot)))
+        }
+        // Stale vehicle data keeps the last states on the screen, under the same warning as everything else.
+        val stale = reduce(fresh(doored(doors = open).copy(health = VehicleHealth.STALE)))
+        assertThat(stale.doors).isEqualTo(doorsOf(doored(doors = open)))
+        assertThat(stale.status).isEqualTo(StatusLine("Vehicle data stale", warning = true))
+    }
+
+    @Test fun `a command in flight does not change what is open`() {
+        val data = fresh(doored())
+        val pending = reduce(data, CommandStatus.Pending(VehicleAction.FRUNK_OPEN, NOW))
+        assertThat(pending.doors).isEqualTo(reduce(data).doors)
+        assertThat(pending.doors!!.summary).isEqualTo("All closed")
     }
 
     @Test fun `the vehicle's name is shown when reported, first in details beside the model and first when spoken`() {

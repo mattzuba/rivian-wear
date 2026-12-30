@@ -110,6 +110,26 @@ class DemoScenariosTest {
         assertThat(view("r1s_gen1").tires!!.body).isEqualTo(BodyShape.SUV)
     }
 
+    @Test fun `the door scenarios cover each thing the button can say, and every model has doors`() = runTest {
+        suspend fun summary(id: String) = view(id).doors?.summary
+        for (id in listOf("r2_parked_hot", "r1s_gen1", "r1t_gen1")) assertWithMessage(id).that(summary(id)).isEqualTo("All closed")
+        assertThat(summary("doors_one_open")).isEqualTo("Rear left open")
+        assertThat(summary("doors_all_open")).isEqualTo("6 open")
+        assertThat(summary("doors_one_missing")).isEqualTo("Some not reported")
+        assertThat(view("doors_none").doors).isNull()
+        assertThat(view("telemetry_only").doors).isNull()
+        // Scenarios from before the screen existed show up on it as they are.
+        assertThat(summary("lift_opening")).isEqualTo("Liftgate opening")
+        assertThat(summary("lift_open")).isEqualTo("Liftgate open")
+        assertThat(summary("lift_closing")).isEqualTo("Liftgate closing")
+        assertThat(summary("frunk_opening")).isEqualTo("Frunk opening")
+        assertThat(summary("frunk_open")).isEqualTo("Frunk open")
+        assertThat(summary("r1t_tailgate_open")).isEqualTo("Tailgate open")
+        assertThat(summary("partial_missing")).isEqualTo("Some not reported")
+        assertThat(view("r1t_gen1").doors!!.body).isEqualTo(BodyShape.PICKUP)
+        assertThat(view("r1s_gen1").doors!!.body).isEqualTo(BodyShape.SUV)
+    }
+
     @Test fun `trouble scenarios offer no actions`() = runTest {
         for (id in listOf("stale_vehicle", "freshness_unknown", "ha_offline", "old_read", "auth_expired", "missing_package", "schema_newer", "not_configured")) {
             assertWithMessage(id).that(view(id).offered()).isEmpty()
