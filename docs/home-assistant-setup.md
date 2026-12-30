@@ -168,6 +168,30 @@ has no name.
 - The app keeps at most 32 characters, and the tile shortens a name that is too long for the
   screen. On a watch too old to draw curved text upright, only Details has the name.
 
+## Tire pressures
+
+If your vehicle reports its tires, Details has a **Tires** button under the controls. It opens a
+drawing of the vehicle from above, front at the top, with each tire's pressure beside its wheel.
+The package reads them by itself, and the Rivian integration creates the sensors enabled, so
+there is nothing to turn on. **If you installed the package before it had tire pressures,**
+replace it with the new one as described in [Updating](#updating); until then the watch shows no
+Tires button and everything else works as before.
+
+- **These are the vehicle's last report, not a live measurement.** A sleeping vehicle keeps the
+  pressures and warnings it last sent, under the same last-read time and stale warning as everything
+  else. The integration's four tire **validity** sensors show a problem whenever a reading is
+  not live, which is normal for a parked vehicle. The watch does not use them.
+- **Warnings are the vehicle's own.** The watch never judges a pressure. When the vehicle warns
+  about a tire, that tire and the button turn amber and say **Check**, **Check now** or
+  **Puncture**. The integration does not say whether the pressure is too low or too high. The
+  tile does not show tire warnings.
+- **The button says "All OK"** only when all four tires have a pressure and the vehicle calls
+  each of them fine. **"Some readings missing"** means it did not report everything, which is
+  not a warning. A tire without a pressure shows a dash.
+- **The unit is the one Home Assistant shows:** psi, bar or kPa. To change it, open each of the
+  four pressure sensors, click the gear icon and choose another **Unit of measurement**. Use the
+  same one for all four; a tire in another unit than the rest is left out.
+
 ## Optional: Wi-Fi and cellular details
 
 The app can show the vehicle's own Wi-Fi and cellular links on a **Connectivity** screen,
@@ -274,6 +298,14 @@ on your install, open **Developer Tools → Template**, clear the box and paste 
   'Vehicle updates':       'binary_sensor.' ~ p ~ '_vehicle_updates',
   'No updates since':      'sensor.' ~ p ~ '_no_updates_since',
   'Gear selector':         'sensor.' ~ p ~ '_gear_selector',
+  'Tire front left':       'sensor.' ~ p ~ '_tire_pressure_front_left',
+  'Tire front right':      'sensor.' ~ p ~ '_tire_pressure_front_right',
+  'Tire rear left':        'sensor.' ~ p ~ '_tire_pressure_rear_left',
+  'Tire rear right':       'sensor.' ~ p ~ '_tire_pressure_rear_right',
+  'Front left status':     'sensor.' ~ p ~ '_tire_pressure_front_left_status',
+  'Front right status':    'sensor.' ~ p ~ '_tire_pressure_front_right_status',
+  'Rear left status':      'sensor.' ~ p ~ '_tire_pressure_rear_left_status',
+  'Rear right status':     'sensor.' ~ p ~ '_tire_pressure_rear_right_status',
   'Wi-Fi status':          'sensor.' ~ p ~ '_wi_fi_connection_status',
   'Wi-Fi network':         'sensor.' ~ p ~ '_wi_fi_network',
   'Wi-Fi strength':        'sensor.' ~ p ~ '_wi_fi_signal_strength',
@@ -407,5 +439,5 @@ immediately.
 **What has been tried.** These steps follow a setup that was done on Home Assistant OS with
 Core 2026.12.2, integration 2.1.0 and an R2. The steps for undoing have been checked offline
 only. The Wi-Fi and cellular sensors were enabled on that setup and the Connectivity screen
-was used on the watch.
+was used on the watch. The tire pressures have not been tried on a vehicle.
 [compatibility.md](compatibility.md) has the details.

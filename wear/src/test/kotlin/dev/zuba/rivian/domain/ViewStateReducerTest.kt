@@ -229,6 +229,159 @@ class ViewStateReducerTest {
         assertThat(stale.status).isEqualTo(StatusLine("Vehicle data stale", warning = true))
     }
 
+    private val allOk = TirePosition.entries.associateWith { TireStatus.OK }
+
+    private fun pressures(frontLeft: Double, frontRight: Double, rearLeft: Double, rearRight: Double) =
+        TirePosition.entries.zip(listOf(frontLeft, frontRight, rearLeft, rearRight)).toMap()
+
+    private fun tired(
+        s: VehicleSnapshot = r2(),
+        unit: PressureUnit? = PressureUnit.PSI,
+        pressures: Map<TirePosition, Double> = pressures(42.3, 42.0, 43.1, 42.8),
+        statuses: Map<TirePosition, TireStatus> = allOk,
+    ) = s.copy(tireUnit = unit, tirePressures = pressures, tireStatuses = statuses)
+
+    private fun tiresOf(s: VehicleSnapshot) = reduce(fresh(s)).tires
+
+    @Test fun `tires list all four with their unit named once`() {
+        assertThat(tiresOf(tired())).isEqualTo(
+            TiresUi(
+                title = "Tires · psi",
+                summary = "All OK",
+                warning = false,
+                body = BodyShape.SUV,
+                tires = listOf(
+                    TireUi(TirePosition.FRONT_LEFT, "42", null, false, "Front left, 42 psi"),
+                    TireUi(TirePosition.FRONT_RIGHT, "42", null, false, "Front right, 42 psi"),
+                    TireUi(TirePosition.REAR_LEFT, "43", null, false, "Rear left, 43 psi"),
+                    TireUi(TirePosition.REAR_RIGHT, "43", null, false, "Rear right, 43 psi"),
+                ),
+            ),
+        )
+    }
+
+    @Test fun `with no pressure and no status there are no tires at all`() {
+        // An older Home Assistant package, or a vehicle that reports neither.
+        assertThat(tiresOf(r2())).isNull()
+        assertThat(reduce(fresh(null, ReadIssue.MISSING_PACKAGE)).tires).isNull()
+        assertThat(reduce(VehicleData()).tires).isNull()
+        assertThat(reduce(fresh(tired()).copy(setup = SetupState.NOT_CONFIGURED)).tires).isNull()
+        // A unit without a figure, a figure without a unit, and figures no tire has are not readings.
+        assertThat(tiresOf(r2().copy(tireUnit = PressureUnit.PSI))).isNull()
+        assertThat(tiresOf(tired(unit = null, statuses = emptyMap()))).isNull()
+        assertThat(tiresOf(tired(pressures = pressures(-1.0, 99.0, Double.NaN, Double.POSITIVE_INFINITY), statuses = emptyMap()))).isNull()
+        // Either one alone is enough.
+        assertThat(tiresOf(tired(statuses = emptyMap()))).isNotNull()
+        assertThat(tiresOf(tired(pressures = emptyMap()))).isNotNull()
+    }
+
+    @Test fun `each status has its own words, and only a warning has any`() {
+        val expected = mapOf(
+            TireStatus.OK to (null to "Rear left, 36 psi"),
+            TireStatus.WARNING_SOFT to ("Check" to "Rear left, 36 psi, check"),
+            TireStatus.WARNING_HARD to ("Check now" to "Rear left, 36 psi, check now"),
+            TireStatus.WARNING_PUNCTURE to ("Puncture" to "Rear left, 36 psi, puncture"),
+        )
+        assertThat(expected.keys).containsExactlyElementsIn(TireStatus.entries)
+        for ((status, words) in expected) {
+            val tires = tiresOf(tired(pressures = pressures(42.0, 42.0, 36.0, 42.0), statuses = allOk + (TirePosition.REAR_LEFT to status)))!!
+            val warned = status != TireStatus.OK
+            assertThat(tires.tires[2]).isEqualTo(TireUi(TirePosition.REAR_LEFT, "36", words.first, warned, words.second))
+            assertThat(tires.warning).isEqualTo(warned)
+            assertThat(tires.tires.count { it.warning }).isEqualTo(if (warned) 1 else 0)
+            assertThat(tires.summary).isEqualTo(words.first?.let { "Rear left · $it" } ?: "All OK")
+        }
+    }
+
+    @Test fun `a pressure is never judged, however low or high`() {
+        for (psi in listOf(0.0, 3.0, 87.0)) {
+            val tires = tiresOf(tired(pressures = TirePosition.entries.associateWith { psi }))!!
+            assertThat(tires.warning).isFalse()
+            assertThat(tires.summary).isEqualTo("All OK")
+        }
+        // Zero can be a flat tire: it is a figure, not a missing one.
+        assertThat(tiresOf(tired(pressures = pressures(0.0, 42.0, 42.0, 42.0)))!!.tires[0].figure).isEqualTo("0")
+    }
+
+    @Test fun `the button names the one tire that warns, or the worst warning and how many tires warn`() {
+        val soft = TireStatus.WARNING_SOFT
+        val hard = TireStatus.WARNING_HARD
+        val puncture = TireStatus.WARNING_PUNCTURE
+        fun summary(vararg statuses: TireStatus?) = tiresOf(
+            tired(statuses = TirePosition.entries.zip(statuses).mapNotNull { (position, status) -> status?.let { position to it } }.toMap()),
+        )!!.summary
+        val ok = TireStatus.OK
+        assertThat(summary(soft, ok, ok, ok)).isEqualTo("Front left · Check")
+        assertThat(summary(ok, hard, ok, ok)).isEqualTo("Front right · Check now")
+        assertThat(summary(ok, ok, puncture, ok)).isEqualTo("Rear left · Puncture")
+        assertThat(summary(ok, ok, ok, soft)).isEqualTo("Rear right · Check")
+
+        assertThat(summary(soft, soft, ok, ok)).isEqualTo("Check · 2 tires")
+        assertThat(summary(soft, hard, ok, ok)).isEqualTo("Check now · 2 tires")
+        assertThat(summary(hard, soft, soft, ok)).isEqualTo("Check now · 3 tires")
+        assertThat(summary(puncture, hard, soft, soft)).isEqualTo("Puncture · 4 tires")
+        assertThat(summary(ok, soft, ok, puncture)).isEqualTo("Puncture · 2 tires")
+        // A warning comes before a missing reading.
+        assertThat(summary(null, puncture, null, ok)).isEqualTo("Front right · Puncture")
+        // Never a direction the vehicle did not give.
+        assertThat(summary(hard, hard, hard, hard)).doesNotContain("Low")
+    }
+
+    @Test fun `all OK needs a pressure and an OK from all four`() {
+        for (missing in TirePosition.entries) {
+            val noPressure = tiresOf(tired(pressures = pressures(42.0, 42.0, 42.0, 42.0) - missing))!!
+            assertThat(noPressure.summary).isEqualTo("Some readings missing")
+            assertThat(noPressure.warning).isFalse()
+            val tire = noPressure.tires.single { it.position == missing }
+            assertThat(tire.figure).isEqualTo("—")
+            assertThat(tire.spoken).endsWith(", pressure not reported")
+
+            // A tire with no status says nothing more on the screen, but the button does not vouch for it.
+            val noStatus = tiresOf(tired(statuses = allOk - missing))!!
+            assertThat(noStatus.summary).isEqualTo("Some readings missing")
+            assertThat(noStatus.tires).isEqualTo(tiresOf(tired())!!.tires)
+        }
+        assertThat(tiresOf(tired(statuses = emptyMap()))!!.summary).isEqualTo("Some readings missing")
+        // Statuses alone: no figures, so no unit to name either.
+        val noFigures = tiresOf(tired(pressures = emptyMap(), statuses = allOk + (TirePosition.REAR_RIGHT to TireStatus.WARNING_PUNCTURE)))!!
+        assertThat(noFigures.title).isEqualTo("Tires")
+        assertThat(noFigures.tires.map { it.figure }.toSet()).containsExactly("—")
+        assertThat(noFigures.tires[3].spoken).isEqualTo("Rear right, pressure not reported, puncture")
+    }
+
+    @Test fun `figures are rounded for their unit`() {
+        fun figures(unit: PressureUnit, vararg values: Double) = values.map { value ->
+            tiresOf(tired(unit = unit, pressures = mapOf(TirePosition.FRONT_LEFT to value)))!!.let { it.title to it.tires[0].figure }
+        }
+        assertThat(figures(PressureUnit.PSI, 35.4, 35.5, 0.0, 0.4, 87.1).map { it.second }).containsExactly("35", "36", "0", "0", "87").inOrder()
+        assertThat(figures(PressureUnit.KPA, 247.6, 290.0, 600.0).map { it.second }).containsExactly("248", "290", "600").inOrder()
+        assertThat(figures(PressureUnit.BAR, 2.44, 2.46, 2.96, 3.0, 0.0, 6.0).map { it.second })
+            .containsExactly("2.4", "2.5", "3.0", "3.0", "0.0", "6.0").inOrder()
+        assertThat(figures(PressureUnit.BAR, 2.5).single().first).isEqualTo("Tires · bar")
+        assertThat(figures(PressureUnit.KPA, 250.0).single().first).isEqualTo("Tires · kPa")
+        assertThat(tiresOf(tired(unit = PressureUnit.BAR, pressures = pressures(2.9, 2.9, 3.0, 3.0)))!!.tires[2].spoken).isEqualTo("Rear left, 3.0 bar")
+    }
+
+    @Test fun `a tailgate is drawn as a pickup and everything else as an SUV`() {
+        assertThat(tiresOf(tired().copy(rearKind = RearKind.TAILGATE))!!.body).isEqualTo(BodyShape.PICKUP)
+        assertThat(tiresOf(tired().copy(rearKind = RearKind.LIFTGATE))!!.body).isEqualTo(BodyShape.SUV)
+        assertThat(tiresOf(tired().copy(rearKind = RearKind.NONE))!!.body).isEqualTo(BodyShape.SUV)
+    }
+
+    @Test fun `tires change nothing else on any screen`() {
+        val punctured = allOk + (TirePosition.REAR_LEFT to TireStatus.WARNING_PUNCTURE)
+        for (snapshot in listOf(r2(), r2Comfort(), r2(lock = LockState.UNLOCKED))) for (statuses in listOf(allOk, punctured, emptyMap())) {
+            val state = reduce(fresh(tired(snapshot, statuses = statuses)))
+            assertThat(state.tires).isNotNull()
+            // Controls, tile controls, status, headline, details and the spoken description among them.
+            assertThat(state.copy(tires = null)).isEqualTo(reduce(fresh(snapshot)))
+        }
+        // Stale vehicle data keeps the last figures on the screen, under the same warning as everything else.
+        val stale = reduce(fresh(tired().copy(health = VehicleHealth.STALE)))
+        assertThat(stale.tires).isEqualTo(tiresOf(tired()))
+        assertThat(stale.status).isEqualTo(StatusLine("Vehicle data stale", warning = true))
+    }
+
     @Test fun `the vehicle's name is shown when reported, first in details beside the model and first when spoken`() {
         val state = reduce(fresh(r2().copy(vehicleName = "Juniper")))
         assertThat(state.vehicleName).isEqualTo("Juniper")

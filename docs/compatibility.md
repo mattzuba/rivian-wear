@@ -11,7 +11,7 @@ Last updated: 2026-12-17
 | Component | Tried with | Result |
 | --- | --- | --- |
 | Home Assistant Core | 2026.12.2 on Home Assistant OS | The snapshot package and the command script run on it. The Rivian integration itself requires 2026.11.0 or later. |
-| Rivian (Unofficial) integration | 2.1.0 | Every entity the R2 package and script use exists under its default name and was exercised. |
+| Rivian (Unofficial) integration | 2.1.0 | Every entity the R2 package and script use exists under its default name and was exercised, except the tire pressure ones, which were added later. |
 | Watch | A Pixel Watch | Tile, Details, Connectivity, background refresh and all thirteen R2 actions used. |
 | Wear OS emulator | 7.1 (API 37.2) | Demo app, and the on-device test of token storage. |
 | Sign-in through the paired phone | One phone and one Home Assistant | Works. The sign-in survives an update installed over the old app. |
@@ -84,6 +84,10 @@ These rest on automated tests only, or on nothing:
   Wi-Fi or asleep. The screen itself has been used on a Pixel Watch with an R2 on Home
   Assistant 2026.12.2, where the eight Wi-Fi and cellular sensors exist under the default
   names the package expects.
+- For the Tires screen: how it looks on a watch, and what a real tire warning looks like. The
+  names of the eight tire entities were read from the integration's source (2.1.0). On one R2
+  all four of the integration's tire validity sensors read "on", which hid every status, so
+  the package does not use them.
 - Disconnect and a revoked sign-in against a real Home Assistant.
 - Removing the package from Home Assistant by the setup guide's undo steps.
 - A second Home Assistant.

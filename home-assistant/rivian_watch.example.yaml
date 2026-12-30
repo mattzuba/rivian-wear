@@ -284,6 +284,90 @@ template:
             {%- set v = states('sensor.CHANGE_ME_cellular_signal_strength') -%}
             {{ (v | float | round(0)) if is_number(v) and -150 <= (v | float) <= -1 else none }}
 
+          # ---- Tire pressures (optional) ----
+          # Each tire as the vehicle last reported it, in whichever unit Home Assistant shows:
+          # psi, bar or kPa. The integration creates these sensors enabled. With none of them the
+          # watch simply shows no Tires button.
+
+          # One unit for all four figures: that of the first tire that has one of the three.
+          tire_unit: >-
+            {%- set units = [
+              state_attr('sensor.CHANGE_ME_tire_pressure_front_left', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_front_right', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_rear_left', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_rear_right', 'unit_of_measurement')
+            ] | select('in', ['psi', 'bar', 'kPa']) | list -%}
+            {{ units[0] if units else none }}
+
+          # A pressure is "not reported" when it is not a number, when its own unit differs from
+          # tire_unit, or outside 0 to 6 bar, which the vehicle sends when it has no reading.
+          # Zero is kept: it can be a flat tire.
+          tire_front_left: >-
+            {%- set id = 'sensor.CHANGE_ME_tire_pressure_front_left' -%}
+            {%- set units = [
+              state_attr('sensor.CHANGE_ME_tire_pressure_front_left', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_front_right', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_rear_left', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_rear_right', 'unit_of_measurement')
+            ] | select('in', ['psi', 'bar', 'kPa']) | list -%}
+            {%- set unit = units[0] if units else none -%}
+            {%- set highest = {'psi': 87.1, 'bar': 6, 'kPa': 600}.get(unit, 0) -%}
+            {%- set v = states(id) -%}
+            {{ (v | float) if unit and state_attr(id, 'unit_of_measurement') == unit and is_number(v) and 0 <= (v | float) <= highest else none }}
+          tire_front_right: >-
+            {%- set id = 'sensor.CHANGE_ME_tire_pressure_front_right' -%}
+            {%- set units = [
+              state_attr('sensor.CHANGE_ME_tire_pressure_front_left', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_front_right', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_rear_left', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_rear_right', 'unit_of_measurement')
+            ] | select('in', ['psi', 'bar', 'kPa']) | list -%}
+            {%- set unit = units[0] if units else none -%}
+            {%- set highest = {'psi': 87.1, 'bar': 6, 'kPa': 600}.get(unit, 0) -%}
+            {%- set v = states(id) -%}
+            {{ (v | float) if unit and state_attr(id, 'unit_of_measurement') == unit and is_number(v) and 0 <= (v | float) <= highest else none }}
+          tire_rear_left: >-
+            {%- set id = 'sensor.CHANGE_ME_tire_pressure_rear_left' -%}
+            {%- set units = [
+              state_attr('sensor.CHANGE_ME_tire_pressure_front_left', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_front_right', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_rear_left', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_rear_right', 'unit_of_measurement')
+            ] | select('in', ['psi', 'bar', 'kPa']) | list -%}
+            {%- set unit = units[0] if units else none -%}
+            {%- set highest = {'psi': 87.1, 'bar': 6, 'kPa': 600}.get(unit, 0) -%}
+            {%- set v = states(id) -%}
+            {{ (v | float) if unit and state_attr(id, 'unit_of_measurement') == unit and is_number(v) and 0 <= (v | float) <= highest else none }}
+          tire_rear_right: >-
+            {%- set id = 'sensor.CHANGE_ME_tire_pressure_rear_right' -%}
+            {%- set units = [
+              state_attr('sensor.CHANGE_ME_tire_pressure_front_left', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_front_right', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_rear_left', 'unit_of_measurement'),
+              state_attr('sensor.CHANGE_ME_tire_pressure_rear_right', 'unit_of_measurement')
+            ] | select('in', ['psi', 'bar', 'kPa']) | list -%}
+            {%- set unit = units[0] if units else none -%}
+            {%- set highest = {'psi': 87.1, 'bar': 6, 'kPa': 600}.get(unit, 0) -%}
+            {%- set v = states(id) -%}
+            {{ (v | float) if unit and state_attr(id, 'unit_of_measurement') == unit and is_number(v) and 0 <= (v | float) <= highest else none }}
+
+          # The vehicle's own last verdict: ok, warning_soft, warning_hard or warning_puncture.
+          # Anything else is "not reported". The integration's four tire "validity" sensors are
+          # left out on purpose: they are "on" whenever the reading is not a live one, which is
+          # normal for a parked vehicle, and heeding them would hide every status, a puncture included.
+          tire_front_left_status: >-
+            {%- set v = states('sensor.CHANGE_ME_tire_pressure_front_left_status') -%}
+            {{ v if v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
+          tire_front_right_status: >-
+            {%- set v = states('sensor.CHANGE_ME_tire_pressure_front_right_status') -%}
+            {{ v if v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
+          tire_rear_left_status: >-
+            {%- set v = states('sensor.CHANGE_ME_tire_pressure_rear_left_status') -%}
+            {{ v if v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
+          tire_rear_right_status: >-
+            {%- set v = states('sensor.CHANGE_ME_tire_pressure_rear_right_status') -%}
+            {{ v if v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
+
           # Empty is normal. It is the time updates stopped, not a sample time.
           no_updates_since: >-
             {%- set v = states('sensor.CHANGE_ME_no_updates_since') -%}

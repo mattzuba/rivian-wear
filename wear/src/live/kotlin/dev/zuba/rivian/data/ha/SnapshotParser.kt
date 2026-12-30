@@ -5,8 +5,11 @@ import dev.zuba.rivian.domain.ClosureState
 import dev.zuba.rivian.domain.DistanceUnit
 import dev.zuba.rivian.domain.HeatLevel
 import dev.zuba.rivian.domain.LockState
+import dev.zuba.rivian.domain.PressureUnit
 import dev.zuba.rivian.domain.RearKind
 import dev.zuba.rivian.domain.TempUnit
+import dev.zuba.rivian.domain.TirePosition
+import dev.zuba.rivian.domain.TireStatus
 import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleHealth
 import dev.zuba.rivian.domain.VehicleSnapshot
@@ -73,6 +76,7 @@ object SnapshotParser {
             "°C", "C" -> TempUnit.CELSIUS
             else -> null
         }
+        val tireUnit = attrs.text("tire_unit")?.let(PressureUnit::fromWire)
 
         return VehicleSnapshot(
             // A missing or malformed version is not version 1: it blocks controls.
@@ -109,6 +113,10 @@ object SnapshotParser {
             cellCarrier = attrs.name("cell_carrier")?.take(MAX_NAME),
             cellMode = attrs.name("cell_mode")?.take(MAX_NAME),
             cellDbm = attrs.dbm("cell_dbm"),
+            tireUnit = tireUnit,
+            // A figure without its unit could be anything, so it is not a reading.
+            tirePressures = if (tireUnit == null) emptyMap() else reportedTires { attrs.number(pressureKey(it))?.takeIf(tireUnit::holds) },
+            tireStatuses = reportedTires { position -> attrs.text(statusKey(position))?.let(TireStatus::fromWire) },
         )
     }
 
@@ -150,6 +158,9 @@ object SnapshotParser {
         snapshot.cellCarrier?.let { attrs.put("cell_carrier", it) }
         snapshot.cellMode?.let { attrs.put("cell_mode", it) }
         snapshot.cellDbm?.let { attrs.put("cell_dbm", it) }
+        snapshot.tireUnit?.let { attrs.put("tire_unit", it.label) }
+        snapshot.tirePressures.forEach { (position, pressure) -> attrs.put(pressureKey(position), pressure) }
+        snapshot.tireStatuses.forEach { (position, status) -> attrs.put(statusKey(position), status.wire) }
         return JSONObject()
             .put("state", snapshot.health.name.lowercase())
             .put("attributes", attrs)
@@ -205,6 +216,14 @@ object SnapshotParser {
         "medium" -> HeatLevel.MEDIUM
         "high" -> HeatLevel.HIGH
         else -> null
+    }
+
+    private fun pressureKey(position: TirePosition) = "tire_${position.wire}"
+    private fun statusKey(position: TirePosition) = "tire_${position.wire}_status"
+
+    /** The tires [read] finds something for. The others are left out: not reported. */
+    private fun <T : Any> reportedTires(read: (TirePosition) -> T?): Map<TirePosition, T> = buildMap {
+        for (position in TirePosition.entries) read(position)?.let { put(position, it) }
     }
 
     /** A string attribute, or null for anything else (including JSON null and empty text). */

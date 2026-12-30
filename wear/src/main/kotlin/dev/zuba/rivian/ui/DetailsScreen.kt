@@ -34,6 +34,7 @@ import dev.zuba.rivian.domain.ControlId
 import dev.zuba.rivian.domain.ControlUi
 import dev.zuba.rivian.domain.DetailRow
 import dev.zuba.rivian.domain.Press
+import dev.zuba.rivian.domain.TiresUi
 import dev.zuba.rivian.tile.drawable
 
 @Composable
@@ -44,6 +45,7 @@ fun DetailsScreen(
     onSetup: () -> Unit,
     onSettings: () -> Unit,
     onConnectivity: () -> Unit,
+    onTires: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val working by viewModel.working.collectAsStateWithLifecycle()
@@ -107,6 +109,19 @@ fun DetailsScreen(
                 }
                 state.controlsNote?.let { note ->
                     item(key = "note") { Text(note, color = Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
+                }
+                // Shown only when the Home Assistant package reports something about the tires.
+                state.tires?.let { tires ->
+                    item(key = "tires") {
+                        FilledTonalButton(
+                            onClick = onTires,
+                            modifier = Modifier.fillMaxWidth(),
+                            // Takes the accent like the controls' icons above; a warning is in the line below the name.
+                            icon = { Icon(painter = painterResource(R.drawable.ic_tire), contentDescription = null) },
+                            secondaryLabel = { TiresSummary(tires) },
+                            label = { Text("Tires") },
+                        )
+                    }
                 }
                 items(state.details.size, key = { "detail-" + state.details[it].label }) { index ->
                     DetailLine(state.details[index])
@@ -194,6 +209,26 @@ internal fun StatusRow(text: String, warning: Boolean) {
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+/** The Tires button's second line. A warning from the vehicle is amber and carries the warning icon. */
+@Composable
+private fun TiresSummary(tires: TiresUi) {
+    if (!tires.warning) {
+        Text(tires.summary)
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        // Not described: the words beside it already say what to do.
+        Icon(
+            painter = painterResource(R.drawable.ic_warning),
+            contentDescription = null,
+            tint = Amber,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(tires.summary, color = Amber)
     }
 }
 

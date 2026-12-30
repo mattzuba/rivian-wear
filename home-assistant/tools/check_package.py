@@ -39,9 +39,13 @@ ATTRIBUTES = {
     "target_temp", "temp_unit", "preconditioning", "steering_heat", "driver_seat_heat",
     "alarm_sounding", "software_version", "no_updates_since",
     "wifi_status", "wifi_ssid", "wifi_dbm", "wifi_mhz", "wifi_mbps", "cell_carrier", "cell_mode", "cell_dbm",
+    "tire_unit", "tire_front_left", "tire_front_right", "tire_rear_left", "tire_rear_right",
+    "tire_front_left_status", "tire_front_right_status", "tire_rear_left_status", "tire_rear_right_status",
 }
 
 CONNECTIVITY = ("wifi_status", "wifi_ssid", "wifi_dbm", "wifi_mhz", "wifi_mbps", "cell_carrier", "cell_mode", "cell_dbm")
+TIRE_POSITIONS = ("front_left", "front_right", "rear_left", "rear_right")
+TIRES = ("tire_unit",) + tuple(f"tire_{p}" for p in TIRE_POSITIONS) + tuple(f"tire_{p}_status" for p in TIRE_POSITIONS)
 
 
 def is_number(value):
@@ -182,6 +186,18 @@ R2_ENTITIES = {
     "sensor.car_cellular_carrier": "Demo Mobile",
     "sensor.car_cellular_mode": "LTE",
     "sensor.car_cellular_signal_strength": ("-97", {"unit_of_measurement": "dBm"}),
+    "sensor.car_tire_pressure_front_left": ("42.3", {"unit_of_measurement": "psi"}),
+    "sensor.car_tire_pressure_front_right": ("42.0", {"unit_of_measurement": "psi"}),
+    "sensor.car_tire_pressure_rear_left": ("43.1", {"unit_of_measurement": "psi"}),
+    "sensor.car_tire_pressure_rear_right": ("42.8", {"unit_of_measurement": "psi"}),
+    "sensor.car_tire_pressure_front_left_status": "ok",
+    "sensor.car_tire_pressure_front_right_status": "ok",
+    "sensor.car_tire_pressure_rear_left_status": "warning_soft",
+    "sensor.car_tire_pressure_rear_right_status": "ok",
+    "binary_sensor.car_tire_pressure_front_left_validity": "on",
+    "binary_sensor.car_tire_pressure_front_right_validity": "on",
+    "binary_sensor.car_tire_pressure_rear_left_validity": "on",
+    "binary_sensor.car_tire_pressure_rear_right_validity": "on",
 }
 
 R2_ACTIONS = ["climate_start", "climate_stop", "lock", "unlock", "liftgate_open", "liftgate_close", "frunk_open",
@@ -507,7 +523,7 @@ def main():
     check("untouched rear kind", attrs["rear_kind"], "none")
     for key in ("vehicle_name", "vehicle_model", "battery_pct", "range_value", "range_unit", "rear_state", "charge_limit_pct", "charge_minutes_left",
                 "charge_power_kw", "cabin_temp", "temp_unit", "target_temp", "preconditioning", "steering_heat",
-                "driver_seat_heat", "alarm_sounding", "software_version", "no_updates_since") + CONNECTIVITY:
+                "driver_seat_heat", "alarm_sounding", "software_version", "no_updates_since") + CONNECTIVITY + TIRES:
         check(f"untouched {key}", attrs[key], None)
     for key in ("lock_state", "frunk_state", "charge_state"):
         check(f"untouched {key}", attrs[key], "unknown")
@@ -525,6 +541,9 @@ def main():
         "driver_seat_heat": "off", "alarm_sounding": False, "software_version": "2026.46.0", "no_updates_since": None,
         "wifi_status": "connected", "wifi_ssid": "Garage", "wifi_dbm": -58.0, "wifi_mhz": 5200.0, "wifi_mbps": 433.0,
         "cell_carrier": "Demo Mobile", "cell_mode": "LTE", "cell_dbm": -97.0,
+        "tire_unit": "psi", "tire_front_left": 42.3, "tire_front_right": 42.0, "tire_rear_left": 43.1, "tire_rear_right": 42.8,
+        "tire_front_left_status": "ok", "tire_front_right_status": "ok", "tire_rear_left_status": "warning_soft",
+        "tire_rear_right_status": "ok",
     }
     for key, value in expected.items():
         check(f"r2 {key}", r2["attributes"][key], value)
@@ -688,6 +707,68 @@ def main():
         for raw in ("unknown", "unavailable", ""):
             check(f"{field} {raw!r}", one(field, **{entity: raw}), None)
         check(f"{field} capped", one(field, **{entity: "x" * 60}), "x" * cap)
+
+    # ---- Tires ----
+    def pressures(front_left, front_right, rear_left, rear_right, **changes):
+        """The five pressure fields, from a (state, unit) for each tire. None leaves a sensor out."""
+        entities = with_states(**changes)
+        for position, reading in zip(TIRE_POSITIONS, (front_left, front_right, rear_left, rear_right)):
+            entity = f"sensor.car_tire_pressure_{position}"
+            if reading is None:
+                del entities[entity]
+            else:
+                state, unit = reading
+                entities[entity] = (state, {"unit_of_measurement": unit} if unit else {})
+        rendered = render(r2_text, entities)["attributes"]
+        return tuple(rendered[key] for key in TIRES[:5])
+
+    psi = ("42", "psi")
+    for unit, state, value in (("psi", "42.3", 42.3), ("bar", "2.9", 2.9), ("kPa", "290", 290.0)):
+        check(f"tires in {unit}", pressures(*[(state, unit)] * 4), (unit,) + (value,) * 4)
+    # A unit the app does not know, or none at all: a figure alone says nothing.
+    for unit in ("mmHg", "PSI", "kpa", "Pa", "", None):
+        check(f"tires in {unit!r}", pressures(*[("42", unit)] * 4), (None,) * 5)
+    # The first tire with a known unit decides, and a figure in any other is left out.
+    check("tires in mixed units", pressures(psi, ("2.9", "bar"), psi, ("290", "kPa")), ("psi", 42.0, None, 42.0, None))
+    check("tires, first in bar", pressures(("2.9", "bar"), psi, psi, ("3.0", "bar")), ("bar", 2.9, None, None, 3.0))
+    check("tires, first without a unit", pressures(("42", None), psi, psi, psi), ("psi", None, 42.0, 42.0, 42.0))
+    check("tires, first in an unknown unit", pressures(("42", "mmHg"), psi, psi, psi), ("psi", None, 42.0, 42.0, 42.0))
+    check("tires, first missing", pressures(None, psi, psi, psi), ("psi", None, 42.0, 42.0, 42.0))
+    check("tires, only the last", pressures(None, None, None, psi), ("psi", None, None, None, 42.0))
+    # The unit can outlive the reading, as it does on a sensor that is unavailable.
+    for raw in ("unknown", "unavailable", "", "flat", "nan", "inf"):
+        check(f"tire pressure {raw!r}", pressures((raw, "psi"), psi, psi, psi), ("psi", None, 42.0, 42.0, 42.0))
+        check(f"tire pressure {raw!r} everywhere", pressures(*[(raw, "psi")] * 4), ("psi", None, None, None, None))
+    # The limits are 0 and 6 bar. Zero is a reading.
+    for unit, inside, outside in (("psi", "87.1", "87.2"), ("bar", "6.0", "6.01"), ("kPa", "600", "600.5")):
+        check(f"tire limits in {unit}", pressures(("0", unit), (inside, unit), (outside, unit), ("-0.1", unit)),
+              (unit, 0.0, float(inside), None, None))
+
+    for position in TIRE_POSITIONS:
+        status_entity, validity = f"sensor__car_tire_pressure_{position}_status", f"binary_sensor__car_tire_pressure_{position}_validity"
+        field = f"tire_{position}_status"
+        others = {key: r2["attributes"][key] for key in TIRES if key != field}
+        for status in ("ok", "warning_soft", "warning_hard", "warning_puncture"):
+            check(f"{field} {status}", one(field, **{status_entity: status}), status)
+            # The validity sensor says whether the reading is live, not whether to believe it:
+            # it is "on" on a parked vehicle, and must never hide a status, least of all a warning.
+            for state in ("on", "off", "unknown", "unavailable"):
+                changed = render(r2_text, with_states(**{status_entity: status, validity: state}))["attributes"]
+                check(f"{field} {status}, validity {state}", changed[field], status)
+                check(f"{field} {status}, validity {state}: the rest", {key: changed[key] for key in others}, others)
+            no_validity = with_states(**{status_entity: status})
+            del no_validity[validity.replace("__", ".")]
+            check(f"{field} {status}, no validity sensor", render(r2_text, no_validity)["attributes"][field], status)
+        for status in ("unknown", "unavailable", "", "OK", "low", "warning", "warning_unheard_of"):
+            check(f"{field} {status!r}", one(field, **{status_entity: status}), None)
+    # A status needs no pressure.
+    check("tire status without pressures", render(r2_text, {k: v for k, v in R2_ENTITIES.items() if not re.fullmatch(
+        r"sensor\.car_tire_pressure_(front|rear)_(left|right)", k)})["attributes"]["tire_rear_left_status"], "warning_soft")
+
+    without_tires = render(r2_text, {k: v for k, v in R2_ENTITIES.items() if "tire_pressure" not in k})
+    check("no tire sensors", {k: without_tires["attributes"][k] for k in TIRES}, dict.fromkeys(TIRES))
+    check("no tire sensors: nothing else changes", (without_tires["state"], {k: v for k, v in without_tires["attributes"].items() if k not in TIRES}),
+          (r2["state"], {k: v for k, v in r2["attributes"].items() if k not in TIRES}))
 
     # ---- Cabin ----
     check("target LO", one("target_temp", climate__car_cabin_climate=("off", {"temperature": 0})), None)
