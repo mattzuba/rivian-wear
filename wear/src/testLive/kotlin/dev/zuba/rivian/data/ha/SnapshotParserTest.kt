@@ -5,6 +5,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import dev.zuba.rivian.domain.ChargeState
 import dev.zuba.rivian.domain.ClosureState
 import dev.zuba.rivian.domain.DistanceUnit
+import dev.zuba.rivian.domain.DoorPosition
 import dev.zuba.rivian.domain.HeatLevel
 import dev.zuba.rivian.domain.LockState
 import dev.zuba.rivian.domain.PressureUnit
@@ -71,14 +72,15 @@ class SnapshotParserTest {
         assertThat(snapshot.tireUnit).isNull()
         assertThat(snapshot.tirePressures).isEmpty()
         assertThat(snapshot.tireStatuses).isEmpty()
+        assertThat(snapshot.doors).isEmpty()
     }
 
     @Test fun `the example package mapped to an R2 reads the same as the build plan's example`() {
         val rendered = SnapshotParser.parse(Fixtures.RENDERED_R2_PACKAGE)!!
         val planned = SnapshotParser.parse(Fixtures.R2_EXAMPLE)!!
         // The package allows nothing by default. Since the plan was written it also reports
-        // the vehicle's name, charging power, heat, alarm, software version, connectivity and tires, and
-        // can list six more actions.
+        // the vehicle's name, charging power, heat, alarm, software version, connectivity, tires and
+        // doors, and can list six more actions.
         val added = setOf(
             VehicleAction.STEERING_HEAT_ON, VehicleAction.STEERING_HEAT_OFF, VehicleAction.DRIVER_SEAT_HEAT_ON,
             VehicleAction.DRIVER_SEAT_HEAT_OFF, VehicleAction.ALARM_ON, VehicleAction.ALARM_OFF,
@@ -107,6 +109,7 @@ class SnapshotParserTest {
                     TirePosition.REAR_LEFT to 43.1, TirePosition.REAR_RIGHT to 42.8,
                 ),
                 tireStatuses = TirePosition.entries.associateWith { TireStatus.OK } + (TirePosition.REAR_LEFT to TireStatus.WARNING_SOFT),
+                doors = DoorPosition.entries.associateWith { ClosureState.CLOSED } + (DoorPosition.REAR_RIGHT to ClosureState.OPEN),
             ),
         )
     }
@@ -426,6 +429,44 @@ class SnapshotParserTest {
         assertThat(withTires.copy(tireUnit = null, tirePressures = emptyMap(), tireStatuses = emptyMap())).isEqualTo(plain)
         assertThat(withTires.allowedActions).isEqualTo(plain.allowedActions)
         assertThat(withTires.supportedActions).isEqualTo(plain.supportedActions)
+    }
+
+    @Test fun `a door is open, closed or not reported`() {
+        val full = parse(""""door_front_left":"open","door_front_right":"closed","door_rear_left":"closed","door_rear_right":"open"""")
+        assertThat(full.doors).containsExactly(
+            DoorPosition.FRONT_LEFT, ClosureState.OPEN, DoorPosition.FRONT_RIGHT, ClosureState.CLOSED,
+            DoorPosition.REAR_LEFT, ClosureState.CLOSED, DoorPosition.REAR_RIGHT, ClosureState.OPEN,
+        )
+        assertThat(SnapshotParser.parse(SnapshotParser.encode(full))).isEqualTo(full)
+
+        // Each field is its own door's.
+        for (position in DoorPosition.entries) {
+            val one = parse(""""door_${position.wire}":"open"""")
+            assertWithMessage(position.name).that(one.doors).containsExactly(position, ClosureState.OPEN)
+            assertWithMessage(position.name).that(SnapshotParser.parse(SnapshotParser.encode(one))).isEqualTo(one)
+        }
+
+        // Never taken as closed, and never as anything a door cannot be.
+        for (bad in listOf(
+            "null", "\"\"", "\"on\"", "\"off\"", "\"OPEN\"", "\"Closed\"", "\"opening\"", "\"closing\"", "\"ajar\"", "\"unknown\"", "\"unavailable\"",
+            "true", "false", "0", "1", "[\"open\"]", "{}",
+        )) {
+            assertWithMessage(bad).that(parse(""""door_front_left":$bad,"door_rear_left":"closed"""").doors).containsExactly(DoorPosition.REAR_LEFT, ClosureState.CLOSED)
+        }
+
+        // A package from before these fields existed.
+        assertThat(parse(""""schema_version":1,"battery_pct":76""").doors).isEmpty()
+    }
+
+    @Test fun `door fields grant nothing and change no other reading`() {
+        val plain = SnapshotParser.parse(Fixtures.R2_EXAMPLE)!!
+        val withDoors = SnapshotParser.parse(
+            Fixtures.R2_EXAMPLE.replace("\"schema_version\": 1,", "\"schema_version\": 1, \"door_front_left\": \"open\", \"door_rear_right\": \"closed\","),
+        )!!
+        assertThat(withDoors.doors).containsExactly(DoorPosition.FRONT_LEFT, ClosureState.OPEN, DoorPosition.REAR_RIGHT, ClosureState.CLOSED)
+        assertThat(withDoors.copy(doors = emptyMap())).isEqualTo(plain)
+        assertThat(withDoors.allowedActions).isEqualTo(plain.allowedActions)
+        assertThat(withDoors.supportedActions).isEqualTo(plain.supportedActions)
     }
 
     @Test fun `the vehicle's name is one printable line of at most 32, or not reported`() {

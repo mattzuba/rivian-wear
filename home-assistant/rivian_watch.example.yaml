@@ -368,6 +368,20 @@ template:
             {%- set v = states('sensor.CHANGE_ME_tire_pressure_rear_right_status') -%}
             {{ v if v in ['ok', 'warning_soft', 'warning_hard', 'warning_puncture'] else none }}
 
+          # ---- Doors (optional) ----
+          # Each door as the vehicle last reported it: open, closed or not reported. The sensor is
+          # "on" when the door is OPEN. The four sensors with "_lock" after these names are a
+          # different thing, the lock states, and are not used. The integration creates these
+          # sensors enabled. With none of them the watch simply shows no Doors button.
+          door_front_left: >-
+            {{ {'on': 'open', 'off': 'closed'}.get(states('binary_sensor.CHANGE_ME_door_front_left')) }}
+          door_front_right: >-
+            {{ {'on': 'open', 'off': 'closed'}.get(states('binary_sensor.CHANGE_ME_door_front_right')) }}
+          door_rear_left: >-
+            {{ {'on': 'open', 'off': 'closed'}.get(states('binary_sensor.CHANGE_ME_door_rear_left')) }}
+          door_rear_right: >-
+            {{ {'on': 'open', 'off': 'closed'}.get(states('binary_sensor.CHANGE_ME_door_rear_right')) }}
+
           # Empty is normal. It is the time updates stopped, not a sample time.
           no_updates_since: >-
             {%- set v = states('sensor.CHANGE_ME_no_updates_since') -%}

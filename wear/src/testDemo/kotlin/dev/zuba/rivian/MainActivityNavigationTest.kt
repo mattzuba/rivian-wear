@@ -3,9 +3,11 @@ package dev.zuba.rivian
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -78,6 +80,7 @@ class MainActivityNavigationTest {
             intent("details", "LOCK", "command" to "lock", "action" to "unlock", "confirmed" to "true"),
             intent("frunk_close"),
             intent("connectivity"),
+            intent("doors"),
             intent("tires"),
             intent("accent"),
             intent("settings"),
@@ -316,6 +319,105 @@ class MainActivityNavigationTest {
             waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Tires · psi").assertDoesNotExist()
             compose.onNodeWithContentDescription("Rear left, 36 psi, check now").assertDoesNotExist()
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    private val sixClosed = listOf(
+        "Front left door, closed", "Front right door, closed", "Rear left door, closed", "Rear right door, closed", "Frunk, closed", "Liftgate, closed",
+    )
+
+    @Test fun `doors opens from details, shows six states, and goes back to details`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use { scenario ->
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            scrollTo("Doors")
+            compose.onNodeWithText("All closed").assertExists()
+            compose.onNodeWithText("Doors").performClick()
+
+            waitFor("the door screen") { compose.onAllNodesWithContentDescription(sixClosed[0]).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Demo data").assertDoesNotExist()
+            compose.onNodeWithText("Settings").assertDoesNotExist()
+            // One node for each, spoken as one phrase: its words are not read a second time.
+            for (one in sixClosed) compose.onNodeWithContentDescription(one).assertExists()
+            compose.onNodeWithText("Closed").assertDoesNotExist()
+            // Nothing on the screen can be pressed.
+            compose.onNode(hasClickAction()).assertDoesNotExist()
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            waitFor("details to return") { compose.onAllNodesWithText("All closed").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(sixClosed[0]).assertDoesNotExist()
+            assertThat(scenario.state).isEqualTo(Lifecycle.State.RESUMED)
+        }
+        // Looking is all the screen does.
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `what is open is on the doors button and on the door screen`() {
+        runBlocking { backend.selectScenario("doors_all_open") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            scrollTo("Doors")
+            compose.onNodeWithText("6 open").assertExists()
+            compose.onNodeWithText("Doors").performClick()
+            waitFor("the door screen") { compose.onAllNodesWithContentDescription("Liftgate, open").fetchSemanticsNodes().isNotEmpty() }
+            for (one in sixClosed) compose.onNodeWithContentDescription(one.replace("closed", "open")).assertExists()
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `the doors button is under the controls and right before tires`() {
+        runBlocking { backend.selectScenario("doors_one_open") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            scrollTo("Tires")
+            fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+            assertThat(top("Doors")).isGreaterThan(top("Alarm · Off"))
+            assertThat(top("Doors")).isLessThan(top("Tires"))
+        }
+    }
+
+    @Test fun `the doors button comes after the note about the controls`() {
+        runBlocking { backend.selectScenario("stale_vehicle") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            scrollTo("Tires")
+            fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+            assertThat(top("Doors")).isGreaterThan(top("Controls are off until fresh vehicle data arrives."))
+            assertThat(top("Doors")).isLessThan(top("Tires"))
+        }
+    }
+
+    @Test fun `the open door screen says so when the vehicle stops reporting doors`() {
+        runBlocking { backend.selectScenario("r2_parked_hot") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            scrollTo("Doors")
+            compose.onNodeWithText("Doors").performClick()
+            waitFor("the door screen") { compose.onAllNodesWithContentDescription(sixClosed[0]).fetchSemanticsNodes().isNotEmpty() }
+            runBlocking { backend.selectScenario("doors_none") }
+            waitFor("the note") { compose.onAllNodesWithText("Not reported").fetchSemanticsNodes().isNotEmpty() }
+            for (one in sixClosed) compose.onNodeWithContentDescription(one).assertDoesNotExist()
+        }
+        assertThat(backend.sentCommands.value).isEmpty()
+    }
+
+    @Test fun `with no doors reported details has no doors button`() {
+        runBlocking { backend.selectScenario("doors_none") }
+        ActivityScenario.launch<MainActivity>(intent("details")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            // The rows on both sides of its place are there, and it is not between them.
+            scrollTo("Tires")
+            compose.onNodeWithText("Alarm · Off").assertExists()
+            compose.onNodeWithText("Doors").assertDoesNotExist()
+        }
+    }
+
+    @Test fun `an intent from outside cannot open the door screen`() {
+        runBlocking { backend.selectScenario("doors_one_open") }
+        ActivityScenario.launch<MainActivity>(intent("doors")).use {
+            waitFor("details") { compose.onAllNodesWithText("Demo data").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Rear left door, open").assertDoesNotExist()
         }
         assertThat(backend.sentCommands.value).isEmpty()
     }

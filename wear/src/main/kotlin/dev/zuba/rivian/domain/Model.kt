@@ -43,6 +43,14 @@ enum class TirePosition(val wire: String) {
     REAR_RIGHT("rear_right"),
 }
 
+/** The four doors, in the order they are listed. The wire names are part of the snapshot's field names. */
+enum class DoorPosition(val wire: String) {
+    FRONT_LEFT("front_left"),
+    FRONT_RIGHT("front_right"),
+    REAR_LEFT("rear_left"),
+    REAR_RIGHT("rear_right"),
+}
+
 /** The unit Home Assistant shows tire pressure in, with the highest figure that is a reading: 6 bar. */
 enum class PressureUnit(val label: String, private val max: Double) {
     PSI("psi", 87.1),
@@ -157,6 +165,8 @@ data class VehicleSnapshot(
     val tireUnit: PressureUnit? = null,
     val tirePressures: Map<TirePosition, Double> = emptyMap(),
     val tireStatuses: Map<TirePosition, TireStatus> = emptyMap(),
+    /** Open or closed, as the vehicle last reported it. A door missing here was not reported; it is never taken as closed. */
+    val doors: Map<DoorPosition, ClosureState> = emptyMap(),
 ) {
     val schemaSupported: Boolean get() = schemaVersion == SUPPORTED_SCHEMA_VERSION
 }

@@ -45,6 +45,7 @@ fun DetailsScreen(
     onSetup: () -> Unit,
     onSettings: () -> Unit,
     onConnectivity: () -> Unit,
+    onDoors: () -> Unit,
     onTires: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -109,6 +110,19 @@ fun DetailsScreen(
                 }
                 state.controlsNote?.let { note ->
                     item(key = "note") { Text(note, color = Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
+                }
+                // Shown only when the Home Assistant package reports at least one door. Looks the same
+                // whatever is open: that is a state, not a warning.
+                state.doors?.let { doors ->
+                    item(key = "doors") {
+                        FilledTonalButton(
+                            onClick = onDoors,
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = { Icon(painter = painterResource(R.drawable.ic_door), contentDescription = null) },
+                            secondaryLabel = { Text(doors.summary) },
+                            label = { Text("Doors") },
+                        )
+                    }
                 }
                 // Shown only when the Home Assistant package reports something about the tires.
                 state.tires?.let { tires ->

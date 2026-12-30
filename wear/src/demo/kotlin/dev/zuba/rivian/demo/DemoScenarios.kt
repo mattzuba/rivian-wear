@@ -3,6 +3,7 @@ package dev.zuba.rivian.demo
 import dev.zuba.rivian.domain.ChargeState
 import dev.zuba.rivian.domain.ClosureState
 import dev.zuba.rivian.domain.DistanceUnit
+import dev.zuba.rivian.domain.DoorPosition
 import dev.zuba.rivian.domain.HeatLevel
 import dev.zuba.rivian.domain.LockState
 import dev.zuba.rivian.domain.PressureUnit
@@ -101,6 +102,7 @@ object DemoScenarios {
         tireUnit = PressureUnit.PSI,
         tirePressures = tirePressures(42.3, 42.0, 43.1, 42.8),
         tireStatuses = TirePosition.entries.associateWith { TireStatus.OK },
+        doors = DoorPosition.entries.associateWith { ClosureState.CLOSED },
     )
     private val r1s = r2.copy(vehicleModel = "R1S", vehicleName = "Basecamp", supportedActions = R1S_ACTIONS, batteryPct = 68, rangeValue = 241, cabinTemp = 78)
     private val r1t = r2.copy(
@@ -256,6 +258,20 @@ object DemoScenarios {
             "tires_none", "Tires", "Tires not reported",
             snapshot = r2.copy(tireUnit = null, tirePressures = emptyMap(), tireStatuses = emptyMap()),
         ),
+
+        // Doors
+        DemoScenario("doors_one_open", "Doors", "One door open", snapshot = r2.copy(doors = r2.doors + (DoorPosition.REAR_LEFT to ClosureState.OPEN))),
+        DemoScenario(
+            "doors_all_open", "Doors", "Everything open",
+            snapshot = r2.copy(
+                lockState = LockState.UNLOCKED,
+                doors = DoorPosition.entries.associateWith { ClosureState.OPEN },
+                frunkState = ClosureState.OPEN,
+                rearState = ClosureState.OPEN,
+            ),
+        ),
+        DemoScenario("doors_one_missing", "Doors", "One door not reported", snapshot = r2.copy(doors = r2.doors - DoorPosition.FRONT_RIGHT)),
+        DemoScenario("doors_none", "Doors", "Doors not reported", snapshot = r2.copy(doors = emptyMap())),
     )
 
     fun byId(id: String?): DemoScenario = all.firstOrNull { it.id == id } ?: all.first { it.id == DEFAULT_ID }

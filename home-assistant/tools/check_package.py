@@ -41,11 +41,13 @@ ATTRIBUTES = {
     "wifi_status", "wifi_ssid", "wifi_dbm", "wifi_mhz", "wifi_mbps", "cell_carrier", "cell_mode", "cell_dbm",
     "tire_unit", "tire_front_left", "tire_front_right", "tire_rear_left", "tire_rear_right",
     "tire_front_left_status", "tire_front_right_status", "tire_rear_left_status", "tire_rear_right_status",
+    "door_front_left", "door_front_right", "door_rear_left", "door_rear_right",
 }
 
 CONNECTIVITY = ("wifi_status", "wifi_ssid", "wifi_dbm", "wifi_mhz", "wifi_mbps", "cell_carrier", "cell_mode", "cell_dbm")
-TIRE_POSITIONS = ("front_left", "front_right", "rear_left", "rear_right")
-TIRES = ("tire_unit",) + tuple(f"tire_{p}" for p in TIRE_POSITIONS) + tuple(f"tire_{p}_status" for p in TIRE_POSITIONS)
+POSITIONS = ("front_left", "front_right", "rear_left", "rear_right")
+TIRES = ("tire_unit",) + tuple(f"tire_{p}" for p in POSITIONS) + tuple(f"tire_{p}_status" for p in POSITIONS)
+DOORS = tuple(f"door_{p}" for p in POSITIONS)
 
 
 def is_number(value):
@@ -198,6 +200,15 @@ R2_ENTITIES = {
     "binary_sensor.car_tire_pressure_front_right_validity": "on",
     "binary_sensor.car_tire_pressure_rear_left_validity": "on",
     "binary_sensor.car_tire_pressure_rear_right_validity": "on",
+    "binary_sensor.car_door_front_left": "off",
+    "binary_sensor.car_door_front_right": "off",
+    "binary_sensor.car_door_rear_left": "off",
+    "binary_sensor.car_door_rear_right": "on",
+    # The locks have nearly the same names. All unlocked ("on"), so reading one by mistake would show.
+    "binary_sensor.car_door_front_left_lock": "on",
+    "binary_sensor.car_door_front_right_lock": "on",
+    "binary_sensor.car_door_rear_left_lock": "on",
+    "binary_sensor.car_door_rear_right_lock": "on",
 }
 
 R2_ACTIONS = ["climate_start", "climate_stop", "lock", "unlock", "liftgate_open", "liftgate_close", "frunk_open",
@@ -523,7 +534,7 @@ def main():
     check("untouched rear kind", attrs["rear_kind"], "none")
     for key in ("vehicle_name", "vehicle_model", "battery_pct", "range_value", "range_unit", "rear_state", "charge_limit_pct", "charge_minutes_left",
                 "charge_power_kw", "cabin_temp", "temp_unit", "target_temp", "preconditioning", "steering_heat",
-                "driver_seat_heat", "alarm_sounding", "software_version", "no_updates_since") + CONNECTIVITY + TIRES:
+                "driver_seat_heat", "alarm_sounding", "software_version", "no_updates_since") + CONNECTIVITY + TIRES + DOORS:
         check(f"untouched {key}", attrs[key], None)
     for key in ("lock_state", "frunk_state", "charge_state"):
         check(f"untouched {key}", attrs[key], "unknown")
@@ -544,6 +555,7 @@ def main():
         "tire_unit": "psi", "tire_front_left": 42.3, "tire_front_right": 42.0, "tire_rear_left": 43.1, "tire_rear_right": 42.8,
         "tire_front_left_status": "ok", "tire_front_right_status": "ok", "tire_rear_left_status": "warning_soft",
         "tire_rear_right_status": "ok",
+        "door_front_left": "closed", "door_front_right": "closed", "door_rear_left": "closed", "door_rear_right": "open",
     }
     for key, value in expected.items():
         check(f"r2 {key}", r2["attributes"][key], value)
@@ -712,7 +724,7 @@ def main():
     def pressures(front_left, front_right, rear_left, rear_right, **changes):
         """The five pressure fields, from a (state, unit) for each tire. None leaves a sensor out."""
         entities = with_states(**changes)
-        for position, reading in zip(TIRE_POSITIONS, (front_left, front_right, rear_left, rear_right)):
+        for position, reading in zip(POSITIONS, (front_left, front_right, rear_left, rear_right)):
             entity = f"sensor.car_tire_pressure_{position}"
             if reading is None:
                 del entities[entity]
@@ -744,7 +756,7 @@ def main():
         check(f"tire limits in {unit}", pressures(("0", unit), (inside, unit), (outside, unit), ("-0.1", unit)),
               (unit, 0.0, float(inside), None, None))
 
-    for position in TIRE_POSITIONS:
+    for position in POSITIONS:
         status_entity, validity = f"sensor__car_tire_pressure_{position}_status", f"binary_sensor__car_tire_pressure_{position}_validity"
         field = f"tire_{position}_status"
         others = {key: r2["attributes"][key] for key in TIRES if key != field}
@@ -769,6 +781,29 @@ def main():
     check("no tire sensors", {k: without_tires["attributes"][k] for k in TIRES}, dict.fromkeys(TIRES))
     check("no tire sensors: nothing else changes", (without_tires["state"], {k: v for k, v in without_tires["attributes"].items() if k not in TIRES}),
           (r2["state"], {k: v for k, v in r2["attributes"].items() if k not in TIRES}))
+
+    # ---- Doors ----
+    door_ids = {f"door_{p}": f"binary_sensor.car_door_{p}" for p in POSITIONS}
+    for field, entity in door_ids.items():
+        others = {key: value for key, value in r2["attributes"].items() if key != field}
+        for raw, value in (("on", "open"), ("off", "closed"), ("unknown", None), ("unavailable", None), ("", None),
+                           ("open", None), ("closed", None), ("On", None), (None, None)):
+            entities = dict(R2_ENTITIES)
+            if raw is None:
+                del entities[entity]
+            else:
+                entities[entity] = raw
+            changed = render(r2_text, entities)["attributes"]
+            check(f"{field} {raw!r}", changed[field], value)
+            # Each follows its own sensor and no other, and nothing else follows it.
+            check(f"{field} {raw!r}: the rest", {key: changed[key] for key in others}, others)
+        for raw in ("on", "off", "unavailable"):
+            check(f"{field}, lock {raw}", render(r2_text, with_states(**{f"{entity}_lock".replace(".", "__"): raw}))["attributes"], r2["attributes"])
+
+    without_doors = render(r2_text, {k: v for k, v in R2_ENTITIES.items() if k not in door_ids.values()})
+    check("no door sensors", {k: without_doors["attributes"][k] for k in DOORS}, dict.fromkeys(DOORS))
+    check("no door sensors: nothing else changes", (without_doors["state"], {k: v for k, v in without_doors["attributes"].items() if k not in DOORS}),
+          (r2["state"], {k: v for k, v in r2["attributes"].items() if k not in DOORS}))
 
     # ---- Cabin ----
     check("target LO", one("target_temp", climate__car_cabin_climate=("off", {"temperature": 0})), None)

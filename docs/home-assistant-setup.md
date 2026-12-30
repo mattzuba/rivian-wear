@@ -168,6 +168,27 @@ has no name.
 - The app keeps at most 32 characters, and the tile shortens a name that is too long for the
   screen. On a watch too old to draw curved text upright, only Details has the name.
 
+## Doors
+
+If your vehicle reports its doors, Details has a **Doors** button under the controls. It opens a
+drawing of the vehicle from above, front at the top, with the four doors, the frunk and the
+liftgate or tailgate each drawn open or closed and named so. The package reads them by itself, and
+the Rivian integration creates the sensors enabled, so there is nothing to turn on. **If you
+installed the package before it had doors,** replace it with the new one as described in
+[Updating](#updating); until then the watch shows no Doors button and everything else works as
+before.
+
+- **This is the vehicle's last report, not a live check.** A sleeping vehicle keeps the states it
+  last sent, under the same last-read time and stale warning as everything else. Do not rely on
+  it to know that the vehicle is shut.
+- **The button says "All closed"** only when the four doors, the frunk and the liftgate or
+  tailgate were all reported closed. **Windows are not included, and neither are an R1T's gear
+  tunnels and bed cover:** one of those can be open while the button says "All closed".
+- **"Some not reported"** means nothing is known to be open, but the vehicle did not report
+  everything. What it left out shows a dash.
+- **An open door is not a warning.** It has your accent color, also when the vehicle is locked,
+  and the tile does not show it. The screen says nothing about locks.
+
 ## Tire pressures
 
 If your vehicle reports its tires, Details has a **Tires** button under the controls. It opens a
@@ -298,6 +319,10 @@ on your install, open **Developer Tools → Template**, clear the box and paste 
   'Vehicle updates':       'binary_sensor.' ~ p ~ '_vehicle_updates',
   'No updates since':      'sensor.' ~ p ~ '_no_updates_since',
   'Gear selector':         'sensor.' ~ p ~ '_gear_selector',
+  'Door front left':       'binary_sensor.' ~ p ~ '_door_front_left',
+  'Door front right':      'binary_sensor.' ~ p ~ '_door_front_right',
+  'Door rear left':        'binary_sensor.' ~ p ~ '_door_rear_left',
+  'Door rear right':       'binary_sensor.' ~ p ~ '_door_rear_right',
   'Tire front left':       'sensor.' ~ p ~ '_tire_pressure_front_left',
   'Tire front right':      'sensor.' ~ p ~ '_tire_pressure_front_right',
   'Tire rear left':        'sensor.' ~ p ~ '_tire_pressure_rear_left',
@@ -439,5 +464,6 @@ immediately.
 **What has been tried.** These steps follow a setup that was done on Home Assistant OS with
 Core 2026.12.2, integration 2.1.0 and an R2. The steps for undoing have been checked offline
 only. The Wi-Fi and cellular sensors were enabled on that setup and the Connectivity screen
-was used on the watch. The tire pressures have not been tried on a vehicle.
+was used on the watch. The Tires and Doors screens were used with an R2 as well; a real tire
+warning has not been seen.
 [compatibility.md](compatibility.md) has the details.
