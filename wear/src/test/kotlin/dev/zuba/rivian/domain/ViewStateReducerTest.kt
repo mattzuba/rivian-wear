@@ -87,6 +87,67 @@ class ViewStateReducerTest {
         assertThat(reduce(VehicleData(SetupState.NOT_CONFIGURED, r2(), NOW, null)).ringCharging).isFalse()
     }
 
+    @Test fun `the mark is centered on the charge limit, and there is none at 100 percent or without a limit`() {
+        // 2° of white with 1° of black on each side.
+        assertThat(ringMark(0.5f)).isEqualTo(RingMark(startDegrees = 179f, sweepDegrees = 2f, gapStartDegrees = 178f, gapSweepDegrees = 4f))
+        for ((pct, center) in listOf(1 to 3.6f, 50 to 180f, 80 to 288f, 99 to 356.4f)) {
+            val mark = checkNotNull(ringMark(pct / 100f))
+            assertWithMessage("$pct%: start").that(mark.startDegrees).isWithin(0.001f).of(center - 1f)
+            assertWithMessage("$pct%: length").that(mark.sweepDegrees).isEqualTo(2f)
+            assertWithMessage("$pct%: start of the gap").that(mark.gapStartDegrees).isWithin(0.001f).of(center - 2f)
+            assertWithMessage("$pct%: length with both gaps").that(mark.gapSweepDegrees).isEqualTo(4f)
+        }
+        // No limit that gets a mark brings it across the top of the ring.
+        for (pct in 1..99) {
+            val mark = checkNotNull(ringMark(pct / 100f))
+            assertWithMessage("$pct%").that(mark.gapStartDegrees).isGreaterThan(0f)
+            assertWithMessage("$pct%").that(mark.gapStartDegrees + mark.gapSweepDegrees).isLessThan(360f)
+        }
+        for (none in listOf(1f, null, 0f, Float.NaN)) assertWithMessage("$none").that(ringMark(none)).isNull()
+    }
+
+    @Test fun `the ring marks a limit of 1 to 99 percent whenever the battery level is known`() {
+        fun limit(pct: Int?, battery: Int? = 76, charge: ChargeState? = ChargeState.CHARGING) =
+            reduce(fresh(r2().copy(batteryPct = battery, chargeLimitPct = pct, chargeState = charge))).ringLimitFraction
+        assertThat(listOf(1, 50, 80, 99).map { limit(it) }).containsExactly(0.01f, 0.5f, 0.8f, 0.99f).inOrder()
+        for (none in listOf(100, null, 0, -5, 101)) assertWithMessage("limit $none").that(limit(none)).isNull()
+        for (battery in listOf(0, 79, 80, 81, 100)) assertWithMessage("battery $battery").that(limit(80, battery)).isEqualTo(0.8f)
+        for (battery in listOf(null, 140, -3)) assertWithMessage("battery $battery").that(limit(80, battery)).isNull()
+        // Plugged in or not.
+        for (charge in ChargeState.entries + null) assertWithMessage("$charge").that(limit(80, charge = charge)).isEqualTo(0.8f)
+    }
+
+    @Test fun `the mark stays wherever the last charge stays on screen, and setup has none`() {
+        val kept = ReadIssue.entries.map { fresh(r2(), it) } +
+            (VehicleHealth.entries - VehicleHealth.OK).map { fresh(r2().copy(health = it)) } +
+            fresh(r2(), age = STALE_AFTER) + fresh(r2(), ReadIssue.OFFLINE, Duration.ofDays(2)) +
+            fresh(r2().copy(schemaVersion = SUPPORTED_SCHEMA_VERSION + 1))
+        for (data in kept) {
+            val state = reduce(data)
+            assertWithMessage("$data").that(state.status.warning).isTrue()
+            assertWithMessage("$data").that(state.ringFraction).isEqualTo(0.76f)
+            assertWithMessage("$data").that(state.ringLimitFraction).isEqualTo(0.8f)
+        }
+        assertThat(reduce(fresh(null)).ringLimitFraction).isNull()
+        assertThat(reduce(VehicleData(SetupState.NOT_CONFIGURED, r2(), NOW, null)).ringLimitFraction).isNull()
+    }
+
+    @Test fun `the spoken description says the charge limit after the battery level, also at 100 percent`() {
+        fun spoken(limit: Int?, battery: Int? = 76) = reduce(fresh(r2().copy(batteryPct = battery, chargeLimitPct = limit))).contentDescription
+        assertThat(spoken(80)).isEqualTo("Rivian. Battery 76 percent, charge limit 80 percent, range 218 mi. Locked · Charging. Last read 4:12 PM.")
+        assertThat(spoken(100)).contains("Battery 76 percent, charge limit 100 percent, range")
+        for (none in listOf(null, 0, 101)) assertWithMessage("limit $none").that(spoken(none)).contains("Battery 76 percent, range")
+        // Without a battery level there is no mark, and the limit alone is not said either.
+        assertThat(spoken(80, battery = null)).contains("Battery unknown, range")
+        assertThat(reduce(fresh(r2(), ReadIssue.OFFLINE)).contentDescription).contains("charge limit 80 percent")
+    }
+
+    @Test fun `the charge limit changes nothing but the mark, its row and the spoken description`() {
+        fun rest(limit: Int?) = reduce(fresh(r2().copy(chargeLimitPct = limit)))
+            .let { it.copy(ringLimitFraction = null, details = it.details.filter { row -> row.label != "Charge to" }, contentDescription = "") }
+        for (limit in listOf(1, 80, 100)) assertThat(rest(limit)).isEqualTo(rest(null))
+    }
+
     @Test fun `zero stays zero and missing stays unknown`() {
         assertThat(reduce(fresh(r2().copy(batteryPct = 0, rangeValue = 0))).headline).isEqualTo("0% · 0 mi")
         val missing = reduce(fresh(r2().copy(batteryPct = null)))

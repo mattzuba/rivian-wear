@@ -107,6 +107,8 @@ is checked.
 
 - The ring is the battery's real state of charge, clockwise from the top. 80% is four fifths
   of the circle whatever the charge limit is.
+- The small white mark on the ring is the vehicle's charge limit. At a limit of 100% there is
+  no mark, because that is the top of the ring.
 - While the vehicle is charging, a short piece just past the end of the ring fades in and out.
 - The vehicle's name is optional, and a long one is shortened on the tile.
   [The setup guide](docs/home-assistant-setup.md#the-vehicles-name) says how to change it or

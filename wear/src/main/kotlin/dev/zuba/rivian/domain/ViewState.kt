@@ -41,6 +41,35 @@ fun ringTip(fraction: Float?): RingTip? {
     return RingTip(startDegrees = end, sweepDegrees = minOf(RING_TIP_DEGREES, 360f - end))
 }
 
+/** How long the white tick at the charge limit is, in degrees of the ring. */
+const val RING_MARK_DEGREES = 2f
+
+/** How long the black gap on each side of the tick is, in degrees of the ring. */
+const val RING_MARK_GAP_DEGREES = 1f
+
+/** The tick at the charge limit, and the longer stretch that is black behind it. Clockwise, in degrees from 12 o'clock. */
+data class RingMark(
+    val startDegrees: Float,
+    val sweepDegrees: Float,
+    val gapStartDegrees: Float,
+    val gapSweepDegrees: Float,
+)
+
+/**
+ * The mark for a charge limit of [limitFraction], centered on the limit. Null without a limit,
+ * and for one at the top of the ring, which needs no mark.
+ */
+fun ringMark(limitFraction: Float?): RingMark? {
+    val center = ringSweepDegrees(limitFraction)?.takeIf { it > 0f && it < 360f } ?: return null
+    val half = RING_MARK_DEGREES / 2
+    return RingMark(
+        startDegrees = center - half,
+        sweepDegrees = RING_MARK_DEGREES,
+        gapStartDegrees = center - half - RING_MARK_GAP_DEGREES,
+        gapSweepDegrees = RING_MARK_DEGREES + 2 * RING_MARK_GAP_DEGREES,
+    )
+}
+
 data class StatusLine(val text: String, val warning: Boolean = false)
 
 data class DetailRow(val label: String, val value: String)
@@ -126,6 +155,8 @@ data class VehicleViewState(
     val ringFraction: Float?,
     /** Whether the ring shows that the battery is filling. True only while a charge that is known and trusted is charging. */
     val ringCharging: Boolean = false,
+    /** The charge limit to mark on the ring, above 0 and below 1. Null for no mark: the charge or the limit is unknown, or the limit is 100%. */
+    val ringLimitFraction: Float? = null,
     val headline: String,
     val status: StatusLine,
     /** Time of the last successful Home Assistant read, e.g. "4:12 PM" or "Dec 14, 4:12 PM". */
@@ -213,6 +244,7 @@ object ViewStateReducer {
         val gate = gate(data, command, now, deviceSecure)
         val controls = snapshot?.let { ControlDecisions.all(it, gate) }.orEmpty()
         val battery = snapshot?.batteryPct?.takeIf { it in 0..100 }
+        val limit = snapshot?.let(::chargeLimit)
         val range = snapshot?.rangeValue?.takeIf { it >= 0 }?.let { value ->
             snapshot.rangeUnit?.let { "$value ${it.label}" }
         }
@@ -237,6 +269,8 @@ object ViewStateReducer {
             vehicleName = name,
             ringFraction = battery?.let { it / 100f },
             ringCharging = battery != null && gate.dataTrusted && snapshot.chargeState == ChargeState.CHARGING,
+            // Like the charge itself it stays with old data: the status line says how far to trust both.
+            ringLimitFraction = limit?.takeIf { battery != null && it < 100 }?.let { it / 100f },
             headline = headline,
             status = status,
             lastReadText = lastRead,
@@ -252,6 +286,8 @@ object ViewStateReducer {
             contentDescription = buildString {
                 append(name ?: "Rivian").append(". ")
                 append(if (battery != null) "Battery $battery percent" else "Battery unknown")
+                // Said at 100% too, where the ring has no mark for it.
+                if (battery != null && limit != null) append(", charge limit $limit percent")
                 if (range != null) append(", range $range")
                 append(". ").append(status.text).append(". ")
                 append(if (readAt != null) "Last read $lastRead." else "No data yet.")
@@ -330,6 +366,9 @@ object ViewStateReducer {
         VehicleAction.ALARM_OFF -> "Stopping alarm…"
     }
 
+    /** The charge limit in percent, or null when it was not reported or cannot be one. */
+    private fun chargeLimit(s: VehicleSnapshot): Int? = s.chargeLimitPct?.takeIf { it in 1..100 }
+
     /** Charging power as text, only while charging and only when something is flowing. */
     private fun chargingPower(s: VehicleSnapshot): String? =
         s.chargePowerKw?.takeIf { s.chargeState == ChargeState.CHARGING && it >= 0.05 }?.let(::formatPower)
@@ -347,7 +386,7 @@ object ViewStateReducer {
             ChargeState.FAULT -> add(DetailRow("Charger", "Fault"))
             ChargeState.UNKNOWN, null -> Unit
         }
-        s.chargeLimitPct?.takeIf { it in 1..100 }?.let { add(DetailRow("Charge to", "$it%")) }
+        chargeLimit(s)?.let { add(DetailRow("Charge to", "$it%")) }
         chargingPower(s)?.let { add(DetailRow("Charging speed", it)) }
         if (s.chargeState == ChargeState.CHARGING) {
             s.chargeMinutesLeft?.takeIf { it > 0 }?.let { add(DetailRow("Time left", formatMinutes(it))) }
