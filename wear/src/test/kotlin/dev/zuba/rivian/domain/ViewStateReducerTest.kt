@@ -718,18 +718,178 @@ class ViewStateReducerTest {
         assertThat(none.summary).isEqualTo("All closed")
     }
 
-    @Test fun `doors change nothing else on any screen, also when open on a locked vehicle`() {
+    /** Everything but the three things an open door, frunk or rear may change. */
+    private fun restOf(state: VehicleViewState) = state.copy(doors = null, status = StatusLine(""), contentDescription = "")
+
+    @Test fun `doors change nothing but the status line, and that only when one is open`() {
         val open = DoorPosition.entries.associateWith { ClosureState.OPEN }
-        for (snapshot in listOf(r2(), r2Comfort(), r2(lock = LockState.UNLOCKED))) for (doors in listOf(allClosed, open, allClosed - DoorPosition.REAR_LEFT)) {
-            val state = reduce(fresh(snapshot.copy(doors = doors)))
-            assertThat(state.doors).isNotNull()
-            // Controls, tile controls, status, headline, details and the spoken description among them.
-            assertThat(state.copy(doors = null)).isEqualTo(reduce(fresh(snapshot)))
+        for (snapshot in listOf(r2(), r2Comfort(), r2(lock = LockState.UNLOCKED))) {
+            val without = reduce(fresh(snapshot))
+            for (doors in listOf(allClosed, allClosed - DoorPosition.REAR_LEFT)) {
+                val state = reduce(fresh(snapshot.copy(doors = doors)))
+                assertThat(state.doors).isNotNull()
+                // Status and the spoken description among them: closed or not reported is never said there.
+                assertThat(state.copy(doors = null)).isEqualTo(without)
+            }
+            val state = reduce(fresh(snapshot.copy(doors = open)))
+            assertThat(state.status.parts.last()).isEqualTo("4 open")
+            assertThat(restOf(state)).isEqualTo(restOf(without))
         }
         // Stale vehicle data keeps the last states on the screen, under the same warning as everything else.
         val stale = reduce(fresh(doored(doors = open).copy(health = VehicleHealth.STALE)))
         assertThat(stale.doors).isEqualTo(doorsOf(doored(doors = open)))
         assertThat(stale.status).isEqualTo(StatusLine("Vehicle data stale", warning = true))
+    }
+
+    // ---- What is open, in the status line ----
+
+    /** Parked, unplugged and with everything closed, so that only what a test opens is in the status. */
+    private fun parked(
+        doors: Map<DoorPosition, ClosureState> = allClosed,
+        frunk: ClosureState? = ClosureState.CLOSED,
+        rear: ClosureState? = ClosureState.CLOSED,
+        lock: LockState? = LockState.LOCKED,
+        rearKind: RearKind = RearKind.LIFTGATE,
+    ) = r2(lock = lock, frunk = frunk, rear = rear).copy(doors = doors, rearKind = rearKind, chargeState = ChargeState.UNPLUGGED)
+
+    private fun statusOf(s: VehicleSnapshot) = reduce(fresh(s)).status
+
+    @Test fun `the status says each thing that is open, in each state, with the words of the Doors button`() {
+        val words = mapOf(ClosureState.OPEN to "open", ClosureState.OPENING to "opening", ClosureState.CLOSING to "closing")
+        for (state in ClosureState.entries + null) {
+            val cases = DoorPosition.entries.zip(listOf("Front left", "Front right", "Rear left", "Rear right")).map { (position, name) ->
+                name to parked(doors = if (state == null) allClosed - position else allClosed + (position to state))
+            } + listOf(
+                "Frunk" to parked(frunk = state),
+                "Liftgate" to parked(rear = state),
+                "Tailgate" to parked(rear = state, rearKind = RearKind.TAILGATE),
+            )
+            for ((name, snapshot) in cases) {
+                val view = reduce(fresh(snapshot))
+                val word = words[state]
+                if (word == null) {
+                    // Closed or not reported: as if there were nothing to report, and never "All closed".
+                    assertWithMessage("$name $state").that(view.status).isEqualTo(StatusLine("Locked"))
+                } else {
+                    assertWithMessage("$name $state").that(view.status).isEqualTo(StatusLine("Locked • $name $word", spoken = "Locked. $name $word"))
+                    assertWithMessage("$name $state").that(view.status.parts).containsExactly("Locked", "$name $word").inOrder()
+                    assertWithMessage("$name $state, the button").that(view.doors!!.summary).isEqualTo("$name $word")
+                    assertWithMessage("$name $state, spoken").that(view.contentDescription).contains(". Locked. $name $word. Last read")
+                }
+            }
+        }
+    }
+
+    @Test fun `several open are counted, and one not reported adds nothing`() {
+        val open = ClosureState.OPEN
+        val two = allClosed + (DoorPosition.FRONT_LEFT to open) + (DoorPosition.REAR_RIGHT to open)
+        assertThat(statusOf(parked(doors = two))).isEqualTo(StatusLine("Locked • 2 open", spoken = "Locked. 2 open"))
+        assertThat(statusOf(parked(doors = two, rear = ClosureState.CLOSING)).text).isEqualTo("Locked • 3 open")
+        assertThat(statusOf(parked(DoorPosition.entries.associateWith { open }, frunk = open, rear = open)).text).isEqualTo("Locked • 6 open")
+        // Open beside something not reported.
+        assertThat(statusOf(parked(doors = allClosed - DoorPosition.FRONT_RIGHT, frunk = open)).text).isEqualTo("Locked • Frunk open")
+        assertThat(statusOf(parked(doors = mapOf(DoorPosition.FRONT_LEFT to open), frunk = null, rear = ClosureState.UNKNOWN)).text).isEqualTo("Locked • Front left open")
+        assertThat(statusOf(parked(doors = two - DoorPosition.REAR_LEFT, frunk = ClosureState.UNAVAILABLE)).text).isEqualTo("Locked • 2 open")
+    }
+
+    @Test fun `an open frunk or rear is said without any door reported, where there is still no Doors button`() {
+        val frunk = reduce(fresh(parked(doors = emptyMap(), frunk = ClosureState.OPEN)))
+        assertThat(frunk.status.text).isEqualTo("Locked • Frunk open")
+        assertThat(frunk.doors).isNull()
+        val both = reduce(fresh(parked(doors = emptyMap(), frunk = ClosureState.OPEN, rear = ClosureState.OPENING)))
+        assertThat(both.status.text).isEqualTo("Locked • 2 open")
+        assertThat(both.doors).isNull()
+        assertThat(statusOf(parked(doors = emptyMap(), frunk = null, rear = null))).isEqualTo(StatusLine("Locked"))
+    }
+
+    @Test fun `a vehicle with no rear opening never has one in the status`() {
+        // Even if a state were left behind.
+        for (state in ClosureState.entries + null) {
+            assertWithMessage("$state").that(statusOf(parked(rear = state, rearKind = RearKind.NONE))).isEqualTo(StatusLine("Locked"))
+            assertWithMessage("$state").that(statusOf(parked(frunk = ClosureState.OPEN, rear = state, rearKind = RearKind.NONE)).text).isEqualTo("Locked • Frunk open")
+        }
+    }
+
+    @Test fun `what is open goes under every lock state, and stands alone without one`() {
+        fun status(lock: LockState?) = statusOf(parked(frunk = ClosureState.OPEN, lock = lock))
+        assertThat(status(LockState.LOCKED).text).isEqualTo("Locked • Frunk open")
+        assertThat(status(LockState.UNLOCKED).text).isEqualTo("Unlocked • Frunk open")
+        assertThat(status(LockState.LOCKING).text).isEqualTo("Locking… • Frunk open")
+        assertThat(status(LockState.UNLOCKING).text).isEqualTo("Unlocking… • Frunk open")
+        for (none in listOf(LockState.UNKNOWN, null)) assertThat(status(none)).isEqualTo(StatusLine("Frunk open"))
+        for (lock in LockState.entries - LockState.JAMMED + null) assertWithMessage("$lock").that(status(lock).warning).isFalse()
+    }
+
+    @Test fun `what is open takes the place of every charging text, and the ring still shows charging`() {
+        for (charge in ChargeState.entries - ChargeState.FAULT + null) for (kw in listOf(null, 187.4)) for (minutes in listOf(null, 88)) {
+            val closed = doored().copy(chargeState = charge, chargePowerKw = kw, chargeMinutesLeft = minutes)
+            val state = reduce(fresh(closed.copy(frunkState = ClosureState.OPEN)))
+            val where = "$charge, $kw kW, $minutes minutes"
+            assertWithMessage(where).that(state.status).isEqualTo(StatusLine("Locked • Frunk open", spoken = "Locked. Frunk open"))
+            assertWithMessage(where).that(state.ringCharging).isEqualTo(charge == ChargeState.CHARGING)
+            assertWithMessage("$where, details").that(state.details).isEqualTo(reduce(fresh(closed)).details)
+        }
+        // Closed again, the charging part is back.
+        assertThat(statusOf(doored().copy(chargePowerKw = 187.4, chargeMinutesLeft = 88)).text).isEqualTo("Locked • 187 kW · 5:40 PM")
+    }
+
+    @Test fun `every warning and every command reads as it does with nothing open`() {
+        fun opened(s: VehicleSnapshot) = s.copy(
+            doors = DoorPosition.entries.associateWith { ClosureState.OPEN }, frunkState = ClosureState.OPEN, rearState = ClosureState.OPEN,
+        )
+        fun assertSame(why: String, closed: VehicleData, command: CommandStatus = CommandStatus.Idle) {
+            val before = reduce(closed, command)
+            val after = reduce(closed.copy(snapshot = closed.snapshot?.let(::opened)), command)
+            assertWithMessage(why).that(after.status).isEqualTo(before.status)
+            assertWithMessage("$why, spoken").that(after.contentDescription).isEqualTo(before.contentDescription)
+        }
+        val charging = doored().copy(chargePowerKw = 187.4)
+        val commands = VehicleAction.entries.map { CommandStatus.Pending(it, NOW) } + listOf(
+            CommandStatus.NotConfirmed(VehicleAction.LOCK), CommandStatus.Rejected(VehicleAction.LOCK, "Not available now"), CommandStatus.Offline(VehicleAction.LOCK),
+        )
+        for (command in commands) assertSame("$command", fresh(charging), command)
+        for (issue in ReadIssue.entries) assertSame("$issue", fresh(charging, issue))
+        for (health in VehicleHealth.entries - VehicleHealth.OK) assertSame("$health", fresh(charging.copy(health = health)))
+        for (schema in listOf(0, SUPPORTED_SCHEMA_VERSION + 1)) assertSame("schema $schema", fresh(charging.copy(schemaVersion = schema)))
+        assertSame("old read", fresh(charging, age = STALE_AFTER))
+        // These two share the line with the lock state or the charging part, and keep it.
+        for (lock in LockState.entries + null) assertSame("charge fault, $lock", fresh(charging.copy(chargeState = ChargeState.FAULT, lockState = lock)))
+        for (charge in ChargeState.entries + null) assertSame("lock jammed, $charge", fresh(charging.copy(chargeState = charge, lockState = LockState.JAMMED)))
+        assertThat(statusOf(opened(charging.copy(chargeState = ChargeState.FAULT)))).isEqualTo(StatusLine("Locked · Charge fault", warning = true))
+        assertThat(statusOf(opened(parked(lock = LockState.JAMMED)))).isEqualTo(StatusLine("Lock jammed", warning = true))
+        // An observed result is the vehicle's own state again, with what is open.
+        assertThat(reduce(fresh(opened(charging)), CommandStatus.Observed(VehicleAction.LOCK)).status.text).isEqualTo("Locked • 6 open")
+    }
+
+    @Test fun `an open door changes no control, no tile control and no action`() {
+        val snapshots = listOf(r2(), r2Comfort(), r2(lock = LockState.UNLOCKED), r2(lock = null), r2().copy(rearKind = RearKind.TAILGATE))
+        val commands = listOf(CommandStatus.Idle, CommandStatus.Pending(VehicleAction.LOCK, NOW), CommandStatus.NotConfirmed(VehicleAction.LOCK))
+        for (snapshot in snapshots) for (command in commands) for (secure in listOf(true, false)) for (position in DoorPosition.entries) {
+            val closed = reduce(fresh(snapshot.copy(doors = allClosed)), command, secure)
+            val open = reduce(fresh(snapshot.copy(doors = allClosed + (position to ClosureState.OPEN))), command, secure)
+            assertThat(open.controls).isEqualTo(closed.controls)
+            assertThat(open.tileControls).isEqualTo(closed.tileControls)
+            assertThat(restOf(open)).isEqualTo(restOf(closed))
+        }
+    }
+
+    @Test fun `an open frunk or rear changes only its own control, as before, and nothing on the tile's controls`() {
+        for (state in listOf(ClosureState.OPEN, ClosureState.OPENING, ClosureState.CLOSING)) {
+            val closed = reduce(fresh(r2Comfort()))
+            val cases = listOf(
+                ControlId.FRUNK to r2Comfort().copy(frunkState = state),
+                ControlId.REAR to r2Comfort().copy(rearState = state),
+            )
+            for ((own, snapshot) in cases) {
+                val open = reduce(fresh(snapshot))
+                assertWithMessage("$own $state").that(open.status.parts).hasSize(2)
+                assertWithMessage("$own $state").that(open.tileControls).isEqualTo(closed.tileControls)
+                assertWithMessage("$own $state").that(open.controls.filter { it.id != own }).isEqualTo(closed.controls.filter { it.id != own })
+                // The same decision the control makes by itself, with no status line involved.
+                val alone = ControlDecisions.all(snapshot, ViewStateReducer.gate(fresh(snapshot), CommandStatus.Idle, NOW, deviceSecure = true))
+                assertWithMessage("$own $state").that(open.controls).isEqualTo(alone)
+            }
+        }
     }
 
     @Test fun `a command in flight does not change what is open`() {

@@ -139,7 +139,8 @@ replaces the other.
 The demo test run writes the tile previews: every demo scenario at 204 dp and 228 dp (the
 41 mm and 45 mm Pixel Watch), a contact sheet for each size, a large-font sheet, a sheet of
 short and long vehicle names, a sheet of the charging ring at stages of its pulse, a sheet of
-the mark at the charge limit, and a sheet of the widest charging texts. Look at the
+the mark at the charge limit, a sheet of the widest charging texts, and a sheet of the widest
+texts for something open. Look at the
 contact sheets after any change to the tile layout. The same folder gets the Doors and Tires screens (`doors-screen_…`, `tires-screen_…`) and
 their buttons in Details (`doors-button_…`, `tires-button_…`), and a two-line status on Details and
 Doors (`details-status_…`, `doors-status_…`), at several sizes and font scales. Android Studio also shows live tile previews from

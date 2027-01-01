@@ -353,9 +353,35 @@ object ViewStateReducer {
             LockState.JAMMED -> "Lock jammed"
             LockState.UNKNOWN, null -> null
         }
-        val done = chargingDoneAt(snapshot, readAt, now)?.let(timeFormatter::formatTime)
-        val power = chargingPower(snapshot, besideTime = done != null)
-        val charge = when (snapshot.chargeState) {
+        val warning = snapshot.chargeState == ChargeState.FAULT || snapshot.lockState == LockState.JAMMED
+        // What goes with the lock state: the first of these that has something to say. A warning
+        // keeps the line as it is without anything open, so that nothing hides what is wrong.
+        val part = listOfNotNull(
+            if (warning) null else openPart(snapshot),
+            chargingPart(snapshot, readAt, now, timeFormatter),
+        ).firstOrNull()
+
+        val text = listOfNotNull(lock, part?.text).joinToString(if (part?.ownLine == true) " • " else " · ").ifEmpty { "No status reported" }
+        val spoken = part?.spoken?.let { listOfNotNull(lock, it).joinToString(". ") }
+        return StatusLine(text, warning, spoken ?: text)
+    }
+
+    /** What the status line says beside the lock state. */
+    private class StatusPart(
+        val text: String,
+        /** True when the lock state and this are too wide for one line of a round tile, so each gets its own. */
+        val ownLine: Boolean,
+        /** [text] in words, or null to read the line aloud as it is written. */
+        val spoken: String? = null,
+    )
+
+    /** What is open, whether or not the vehicle is locked. Null when nothing is known to be: that is not "all closed". */
+    private fun openPart(s: VehicleSnapshot): StatusPart? = openText(openings(s))?.let { StatusPart(it, ownLine = true, spoken = it) }
+
+    private fun chargingPart(s: VehicleSnapshot, readAt: Instant?, now: Instant, timeFormatter: ReadTimeFormatter): StatusPart? {
+        val done = chargingDoneAt(s, readAt, now)?.let(timeFormatter::formatTime)
+        val power = chargingPower(s, besideTime = done != null)
+        val text = when (s.chargeState) {
             ChargeState.CHARGING -> when {
                 power != null && done != null -> "$power · $done"
                 done != null -> "Done $done"
@@ -365,20 +391,18 @@ object ViewStateReducer {
             ChargeState.PLUGGED_IDLE -> "Plugged in"
             ChargeState.COMPLETE -> "Charged"
             ChargeState.FAULT -> "Charge fault"
-            ChargeState.UNPLUGGED, ChargeState.UNKNOWN, null -> null
+            ChargeState.UNPLUGGED, ChargeState.UNKNOWN, null -> return null
         }
-        // With a charging speed or a finish time the line is too wide for a round tile, so it uses
-        // the two-part separator and the tile gives each part its own line.
-        val separator = if (power != null || done != null) " • " else " · "
-        val text = listOfNotNull(lock, charge).joinToString(separator).ifEmpty { "No status reported" }
-        val warning = snapshot.chargeState == ChargeState.FAULT || snapshot.lockState == LockState.JAMMED
-        if (done == null) return StatusLine(text, warning)
         val speed = when (power) {
             null -> ""
             "1 kW" -> " at 1 kilowatt"
             else -> " at ${power.removeSuffix(" kW")} kilowatts"
         }
-        return StatusLine(text, warning, spoken = listOfNotNull(lock, "Charging$speed, done at $done").joinToString(". "))
+        return StatusPart(
+            text = text,
+            ownLine = power != null || done != null,
+            spoken = done?.let { "Charging$speed, done at $it" },
+        )
     }
 
     private fun pendingText(action: VehicleAction): String = when (action) {
@@ -576,24 +600,9 @@ object ViewStateReducer {
 
     /** Everything that opens, or null when none of the four doors is reported, as from an older package. */
     private fun doors(s: VehicleSnapshot): DoorsUi? {
-        val doors = listOf(
-            opening(Opening.FRONT_LEFT_DOOR, "Front left", s.doors[DoorPosition.FRONT_LEFT]),
-            opening(Opening.FRONT_RIGHT_DOOR, "Front right", s.doors[DoorPosition.FRONT_RIGHT]),
-            opening(Opening.REAR_LEFT_DOOR, "Rear left", s.doors[DoorPosition.REAR_LEFT]),
-            opening(Opening.REAR_RIGHT_DOOR, "Rear right", s.doors[DoorPosition.REAR_RIGHT]),
-        )
-        if (doors.none { (_, door) -> door.reported }) return null
-
-        val rear = when (s.rearKind) {
-            RearKind.LIFTGATE -> opening(Opening.REAR, "Liftgate", s.rearState)
-            RearKind.TAILGATE -> opening(Opening.REAR, "Tailgate", s.rearState)
-            RearKind.NONE -> null
-        }
-        val all = doors + listOfNotNull(opening(Opening.FRUNK, "Frunk", s.frunkState), rear)
-        val open = all.filter { (_, it) -> it.open }
-        val summary = when {
-            open.size == 1 -> open.single().let { (name, it) -> "$name ${stateWord(it.text)}" }
-            open.isNotEmpty() -> "${open.size} open"
+        val all = openings(s)
+        if (all.none { (_, it) -> it.opening.isDoor && it.reported }) return null
+        val summary = openText(all) ?: when {
             // "All closed" vouches for every one of them, so each must have been reported closed.
             all.any { (_, it) -> !it.reported } -> "Some not reported"
             else -> "All closed"
@@ -601,9 +610,34 @@ object ViewStateReducer {
         return DoorsUi(summary, bodyShape(s), all.map { (_, it) -> it })
     }
 
+    /** The four doors, the frunk, and the rear if the vehicle has one, each with its name, in [Opening] order. */
+    private fun openings(s: VehicleSnapshot): List<Pair<String, OpeningUi>> = buildList {
+        add(opening(Opening.FRONT_LEFT_DOOR, "Front left", s.doors[DoorPosition.FRONT_LEFT]))
+        add(opening(Opening.FRONT_RIGHT_DOOR, "Front right", s.doors[DoorPosition.FRONT_RIGHT]))
+        add(opening(Opening.REAR_LEFT_DOOR, "Rear left", s.doors[DoorPosition.REAR_LEFT]))
+        add(opening(Opening.REAR_RIGHT_DOOR, "Rear right", s.doors[DoorPosition.REAR_RIGHT]))
+        add(opening(Opening.FRUNK, "Frunk", s.frunkState))
+        when (s.rearKind) {
+            RearKind.LIFTGATE -> add(opening(Opening.REAR, "Liftgate", s.rearState))
+            RearKind.TAILGATE -> add(opening(Opening.REAR, "Tailgate", s.rearState))
+            RearKind.NONE -> Unit
+        }
+    }
+
+    /** "Frunk open", "Liftgate opening", or "2 open" for several. Null when none of [openings] is known to be open. */
+    private fun openText(openings: List<Pair<String, OpeningUi>>): String? {
+        val open = openings.filter { (_, it) -> it.open }
+        return when (open.size) {
+            0 -> null
+            1 -> open.single().let { (name, it) -> "$name ${stateWord(it.text)}" }
+            else -> "${open.size} open"
+        }
+    }
+
+    private val Opening.isDoor: Boolean get() = this != Opening.FRUNK && this != Opening.REAR
+
     /** [name] with what to draw for it. A door is only ever open or closed; the frunk and rear can also be moving. */
     private fun opening(opening: Opening, name: String, state: ClosureState?): Pair<String, OpeningUi> {
-        val isDoor = opening != Opening.FRUNK && opening != Opening.REAR
         val text = when (state) {
             ClosureState.OPEN -> "Open"
             ClosureState.CLOSED -> "Closed"
@@ -613,11 +647,11 @@ object ViewStateReducer {
         }
         return name to OpeningUi(
             opening = opening,
-            caption = if (isDoor) null else name,
+            caption = if (opening.isDoor) null else name,
             text = text ?: "—",
             reported = text != null,
             open = text != null && state != ClosureState.CLOSED,
-            spoken = (if (isDoor) "$name door" else name) + ", " + (text?.let(::stateWord) ?: "not reported"),
+            spoken = (if (opening.isDoor) "$name door" else name) + ", " + (text?.let(::stateWord) ?: "not reported"),
         )
     }
 

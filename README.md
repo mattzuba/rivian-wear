@@ -22,7 +22,7 @@ with climate and lock controls one tap away. It reads everything from your own
 </p>
 
 **The tile** is one full screen: a ring for the battery's state of charge, the percentage and
-range, whether the vehicle is locked, and the charging speed while charging. Two buttons
+range, whether the vehicle is locked, and below that what is open, or the charging speed while charging. Two buttons
 start or stop climate and lock or unlock. The time of the last update from Home Assistant is below them; tap
 it to update again. Your vehicle's name, as Home Assistant has it, curves along the bottom.
 
@@ -110,6 +110,9 @@ is checked.
 - The small white mark on the ring is the vehicle's charge limit. At a limit of 100% there is
   no mark, because that is the top of the ring.
 - While the vehicle is charging, a short piece just past the end of the ring fades in and out.
+- "Frunk open" or "2 open" below the lock state means the vehicle reports a door, the frunk, or the
+  liftgate or tailgate open. With nothing there, none is known to be open: **Doors** in Details shows
+  what was reported. While something is open, the charging speed and time are only in Details.
 - The time beside the charging speed ("187 kW · 5:40 PM") is when the vehicle expects to finish charging.
 - The vehicle's name is optional, and a long one is shortened on the tile.
   [The setup guide](docs/home-assistant-setup.md#the-vehicles-name) says how to change it or
