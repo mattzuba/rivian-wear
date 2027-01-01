@@ -42,6 +42,7 @@ import dev.zuba.rivian.domain.Press
 import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleViewState
 import dev.zuba.rivian.domain.ViewStateReducer
+import dev.zuba.rivian.domain.ringMark
 import dev.zuba.rivian.domain.ringTip
 import dev.zuba.rivian.testing.NOW
 import dev.zuba.rivian.testing.UTC_FORMATTER
@@ -206,11 +207,11 @@ class TileRenderTest {
         File(outDir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** Colour at the middle of the ring's stroke, [clockDegrees] clockwise from 12 o'clock. */
-    private fun ringPixel(rendered: Rendered, clockDegrees: Double): Int {
+    /** Colour at the middle of the ring's stroke, or [outwardDp] from it, [clockDegrees] clockwise from 12 o'clock. */
+    private fun ringPixel(rendered: Rendered, clockDegrees: Double, outwardDp: Double = 0.0): Int {
         val bitmap = rendered.bitmap
         val center = bitmap.width / 2.0
-        val radius = center - (RING_INSET_DP + RING_THICKNESS_DP / 2f) * rendered.density
+        val radius = center - (RING_INSET_DP + RING_THICKNESS_DP / 2f - outwardDp) * rendered.density
         val radians = Math.toRadians(clockDegrees)
         val x = (center + radius * sin(radians)).roundToInt().coerceIn(0, bitmap.width - 1)
         val y = (center - radius * cos(radians)).roundToInt().coerceIn(0, bitmap.height - 1)
@@ -351,6 +352,7 @@ class TileRenderTest {
         assertThat(state.ringCharging).isTrue()
         assertThat(stale.ringCharging).isFalse()
         assertThat(stale.ringFraction).isEqualTo(state.ringFraction)
+        assertThat(stale.ringLimitFraction).isEqualTo(state.ringLimitFraction)
 
         val activity = Robolectric.buildActivity(Activity::class.java).get()
         val device = DeviceParametersBuilders.DeviceParameters.Builder()
@@ -367,10 +369,14 @@ class TileRenderTest {
             checkNotNull(entries.first().layout?.root)
         }
         val (live, fallback) = entries
-        // Track, tip, charge; only the tip has an animated color, and it rests on the track's.
-        assertThat(ringColors(live).map { it.dynamicValue != null }).containsExactly(false, true, false).inOrder()
+        // Track, tip, charge, then the limit's gap and tick; only the tip has an animated color, and it rests on the track's.
+        assertThat(ringColors(live).map { it.dynamicValue != null }).containsExactly(false, true, false, false, false).inOrder()
         assertThat(ringColors(live)[1].argb).isEqualTo(ringColors(live)[0].argb)
-        assertThat(ringColors(fallback).map { it.dynamicValue != null }).containsExactly(false, false).inOrder()
+        assertThat(ringColors(fallback).map { it.dynamicValue != null }).containsExactly(false, false, false, false).inOrder()
+        // The mark is drawn over everything else and is the same in both.
+        for (layout in listOf(live, fallback)) {
+            assertThat(ringColors(layout).takeLast(2).map { it.argb }).containsExactly(Color.BLACK, Color.WHITE).inOrder()
+        }
 
         val end = checkNotNull(ringTip(state.ringFraction)).startDegrees.toDouble()
         assertThat(isTrack(ringPixel(render(stale, 228, animatedFor = Duration.ZERO), end + 4))).isTrue()
@@ -384,6 +390,104 @@ class TileRenderTest {
             "${it.label}, full accent" to charging(62, Duration.ZERO, accent = it).bitmap
         }
         save(contactSheet(tiles, columns = 6), "contact-sheet-charging")
+    }
+
+    // ---- The mark at the charge limit ----
+
+    /** The default, the lightest accent, which white alone would disappear on, and the darkest. */
+    private val markAccents = listOf(Accent.DEFAULT, Accent.GLACIER_WHITE, Accent.RED_CANYON)
+
+    /** A parked vehicle at [pct], with its limit at [limit] or with no mark if null. */
+    private fun limited(pct: Int, limit: Int?) =
+        viewState("r2_parked_hot").copy(ringFraction = pct / 100f, ringLimitFraction = limit?.let { it / 100f }, headline = "$pct%")
+
+    /** White in the middle and black on both sides, across the ring's thickness. */
+    private fun assertMarkIsWhole(rendered: Rendered, limit: Int, where: String) {
+        val mark = checkNotNull(ringMark(limit / 100f))
+        val center = mark.startDegrees + mark.sweepDegrees / 2.0
+        for (outward in listOf(-1.5, 0.0, 1.5)) {
+            fun holds(angle: Double, argb: Long) = assertWithMessage("$where: $angle°, $outward dp from the middle of the ring")
+                .that(close(ringPixel(rendered, angle, outward), argb)).isTrue()
+            for (offset in listOf(-0.5, 0.0, 0.5)) holds(center + offset, 0xFFFFFFFF)
+            for (offset in listOf(-1.5, 1.5)) holds(center + offset, 0xFF000000)
+        }
+    }
+
+    @Test fun `the mark sits at the limit with the charge below, at and above it, and nothing else changes`() {
+        // Below, exactly at and above an 80% limit, then the limits closest to the top of the ring.
+        val cases = listOf(62 to 80, 80 to 80, 95 to 80, 0 to 1, 50 to 1, 50 to 99, 100 to 99)
+        for (sizeDp in listOf(192, 204, 228)) for (accent in markAccents) for ((pct, limit) in cases) {
+            val where = "$pct% with a limit of $limit% at $sizeDp dp, ${accent.label}"
+            val mark = checkNotNull(ringMark(limit / 100f))
+            val plain = render(limited(pct, null), sizeDp, accent = accent)
+            val marked = render(limited(pct, limit), sizeDp, accent = accent)
+            assertMarkIsWhole(marked, limit, where)
+
+            // Right beside the mark the ring is what it was: charge or track.
+            for (angle in listOf(mark.gapStartDegrees - 1.0, mark.gapStartDegrees + mark.gapSweepDegrees + 1.0)) {
+                val expected = if (angle < pct * 3.6) accent.argb else 0xFF3A3A38
+                assertWithMessage("$where: beside the mark at $angle°").that(close(ringPixel(marked, angle), expected)).isTrue()
+            }
+
+            // Every pixel that changed is on the ring and within the mark's own stretch of it.
+            val size = plain.bitmap.width
+            val center = size / 2.0
+            val before = pixels(plain)
+            val after = pixels(marked)
+            val changed = before.indices.filter { before[it] != after[it] }
+            assertWithMessage(where).that(changed).isNotEmpty()
+            for (pixel in changed) {
+                val x = pixel % size + 0.5 - center
+                val y = pixel / size + 0.5 - center
+                val fromEdge = (center - hypot(x, y)) / plain.density
+                assertWithMessage("$where: $fromEdge dp from the edge").that(fromEdge).isWithin(RING_THICKNESS_DP / 2 + 0.75).of(RING_INSET_DP + RING_THICKNESS_DP / 2.0)
+                // Half a degree either way is the soft edge of one pixel.
+                val pastStart = (Math.toDegrees(atan2(x, -y)) - mark.gapStartDegrees + 720 + 0.5) % 360
+                assertWithMessage("$where: $pastStart° past the start of the mark").that(pastStart).isAtMost(mark.gapSweepDegrees + 1.0)
+            }
+            assertWithMessage("$where: tap targets").that(marked.targets).isEqualTo(plain.targets)
+            assertWithMessage("$where: texts").that(marked.texts).isEqualTo(plain.texts)
+        }
+    }
+
+    @Test fun `the pulsing tip passes under the mark, which stays whole and still`() {
+        // At 79% the tip runs from before the 80% mark to past it.
+        for (sizeDp in listOf(192, 204, 228)) for (accent in markAccents) {
+            val tip = checkNotNull(ringTip(0.79f))
+            val mark = checkNotNull(ringMark(0.8f))
+            val beforeMark = (tip.startDegrees + mark.gapStartDegrees) / 2.0
+            val pastMark = (mark.gapStartDegrees + mark.gapSweepDegrees + tip.startDegrees + tip.sweepDegrees) / 2.0
+            for ((moment, time, color) in listOf(Triple("full accent", Duration.ZERO, accent.argb), Triple("at rest", fade, 0xFF3A3A38))) {
+                val where = "$moment at $sizeDp dp, ${accent.label}"
+                val tile = charging(79, time, sizeDp, accent)
+                assertMarkIsWhole(tile, 80, where)
+                for (angle in listOf(beforeMark, pastMark)) {
+                    assertWithMessage("$where: tip at $angle°").that(close(ringPixel(tile, angle), color)).isTrue()
+                }
+            }
+        }
+    }
+
+    @Test fun `no mark is drawn at a limit of 100 percent, without a battery level or before setup`() {
+        for (scenario in listOf("batt_100", "batt_missing", "partial_missing", "not_configured")) {
+            val state = viewState(scenario)
+            assertWithMessage(scenario).that(state.ringLimitFraction).isNull()
+            val rendered = render(state, 228)
+            for (angle in 0 until 720) {
+                val pixel = ringPixel(rendered, angle / 2.0)
+                assertWithMessage("$scenario at ${angle / 2.0}°").that(isAmber(pixel) || isTrack(pixel)).isTrue()
+            }
+        }
+    }
+
+    @Test fun `a sheet of the charge limit's mark is written`() {
+        val tiles = markAccents.flatMap { accent ->
+            listOf(62, 80, 95).map { "$it%, ${accent.label}" to render(limited(it, 80), 228, accent = accent).bitmap } +
+                ("79% charging, full accent" to charging(79, Duration.ZERO, accent = accent).bitmap)
+        } + listOf(192, 204).map { sizeDp ->
+            "62% at $sizeDp dp" to Bitmap.createScaledBitmap(render(limited(62, 80), sizeDp).bitmap, 456, 456, true)
+        } + listOf(1, 99).map { "50%, limit $it%" to render(limited(50, it), 228).bitmap }
+        save(contactSheet(tiles, columns = 4), "contact-sheet-limit")
     }
 
     private fun close(pixel: Int, argb: Long, tolerance: Int = 6): Boolean {

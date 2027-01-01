@@ -48,6 +48,7 @@ import dev.zuba.rivian.domain.ControlId
 import dev.zuba.rivian.domain.ControlUi
 import dev.zuba.rivian.domain.Press
 import dev.zuba.rivian.domain.VehicleViewState
+import dev.zuba.rivian.domain.ringMark
 import dev.zuba.rivian.domain.ringSweepDegrees
 import dev.zuba.rivian.domain.ringTip
 
@@ -57,6 +58,7 @@ import dev.zuba.rivian.domain.ringTip
  */
 internal object TileColors {
     const val WARNING = 0xFFFFB300L
+    const val BLACK = 0xFF000000L
     const val WHITE = 0xFFFFFFFFL
     const val SECONDARY = 0xFFD0CEC6L
     const val DIM = 0xFF8A8983L
@@ -123,7 +125,7 @@ fun MaterialScope.rivianTileLayout(
         if (state.needsSetup) setupContent(state, activity, accent)
         else vehicleContent(state, actionIds, refreshId, activity, accent)
     // The name comes before the content, so nothing in it can cover a tap target.
-    val layers = listOfNotNull(batteryRing(state.ringFraction, state.ringCharging, accent), name?.let { curvedName(it) }, content)
+    val layers = listOfNotNull(batteryRing(state, accent), name?.let { curvedName(it) }, content)
     return box(
         *layers.toTypedArray(),
         width = expand(),
@@ -139,9 +141,11 @@ fun MaterialScope.rivianTileLayout(
  * the circle with no seam, 0% shows only the track, and unknown shows only the track too
  * (the headline says "—", so unknown is never mistaken for empty).
  *
- * With [charging], a short tip past the end of the charge fades in and out.
+ * While charging, a short tip past the end of the charge fades in and out. A white tick marks the
+ * charge limit, with a black gap on each side so that it stands out on a light accent and on the
+ * track alike.
  */
-private fun batteryRing(fraction: Float?, charging: Boolean, accent: Accent): LayoutElement {
+private fun batteryRing(state: VehicleViewState, accent: Accent): LayoutElement {
     fun arc(sweepDegrees: Float, color: ColorProp, startDegrees: Float = 0f): Arc =
         Arc.Builder()
             .setAnchorAngle(DegreesProp.Builder(startDegrees).build())
@@ -159,13 +163,19 @@ private fun batteryRing(fraction: Float?, charging: Boolean, accent: Accent): La
 
     fun solid(color: Long): ColorProp = ColorProp.Builder(color.toInt()).build()
 
-    val sweep = ringSweepDegrees(fraction)
-    val tip = if (charging) ringTip(fraction) else null
+    val sweep = ringSweepDegrees(state.ringFraction)
+    val tip = if (state.ringCharging) ringTip(state.ringFraction) else null
+    val mark = ringMark(state.ringLimitFraction)
     val layers = buildList {
         add(arc(360f, solid(TileColors.TRACK)))
         // Under the charge, so the end of the charge is drawn the same with a tip as without.
         if (tip != null) add(arc(tip.sweepDegrees, tipColor(accent), tip.startDegrees))
         if (sweep != null && sweep > 0f) add(arc(sweep, solid(accent.argb)))
+        // Last, so the charge and the pulsing tip pass under it and it always looks the same.
+        if (mark != null) {
+            add(arc(mark.gapSweepDegrees, solid(TileColors.BLACK), mark.gapStartDegrees))
+            add(arc(mark.sweepDegrees, solid(TileColors.WHITE), mark.startDegrees))
+        }
     }
     return box(
         *layers.toTypedArray(),
