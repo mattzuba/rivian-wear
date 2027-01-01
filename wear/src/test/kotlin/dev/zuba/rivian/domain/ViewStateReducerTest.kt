@@ -861,6 +861,114 @@ class ViewStateReducerTest {
         assertThat(reduce(fresh(opened(charging)), CommandStatus.Observed(VehicleAction.LOCK)).status.text).isEqualTo("Locked • 6 open")
     }
 
+    // ---- The cabin temperature, in the status line while climate runs ----
+
+    /** Parked, unplugged and closed, with climate running unless a test says otherwise. */
+    private fun conditioned(
+        cabin: Int? = 94,
+        target: Int? = 72,
+        unit: TempUnit? = TempUnit.FAHRENHEIT,
+        running: Boolean? = true,
+        lock: LockState? = LockState.LOCKED,
+    ) = parked(lock = lock).copy(preconditioning = running, cabinTemp = cabin, targetTemp = target, tempUnit = unit)
+
+    @Test fun `while climate runs the status says the cabin temperature and a target that differs, in either unit`() {
+        val cases = listOf(
+            conditioned(94, 72) to StatusLine("Locked • Cabin 94° → 72°", spoken = "Locked. Cabin 94 degrees, target 72"),
+            conditioned(41, 72) to StatusLine("Locked • Cabin 41° → 72°", spoken = "Locked. Cabin 41 degrees, target 72"),
+            conditioned(72, 72) to StatusLine("Locked • Cabin 72°", spoken = "Locked. Cabin 72 degrees"),
+            conditioned(72, null) to StatusLine("Locked • Cabin 72°", spoken = "Locked. Cabin 72 degrees"),
+            conditioned(null, 72) to StatusLine("Locked"),
+            conditioned(null, null) to StatusLine("Locked"),
+            conditioned(40, 22, TempUnit.CELSIUS) to StatusLine("Locked • Cabin 40° → 22°", spoken = "Locked. Cabin 40 degrees, target 22"),
+            conditioned(22, 22, TempUnit.CELSIUS) to StatusLine("Locked • Cabin 22°", spoken = "Locked. Cabin 22 degrees"),
+            conditioned(0, 22, TempUnit.CELSIUS) to StatusLine("Locked • Cabin 0° → 22°", spoken = "Locked. Cabin 0 degrees, target 22"),
+            conditioned(1, 22, TempUnit.CELSIUS) to StatusLine("Locked • Cabin 1° → 22°", spoken = "Locked. Cabin 1 degree, target 22"),
+            conditioned(-12, 22, TempUnit.CELSIUS) to StatusLine("Locked • Cabin -12° → 22°", spoken = "Locked. Cabin minus 12 degrees, target 22"),
+        )
+        for ((snapshot, expected) in cases) {
+            val state = reduce(fresh(snapshot))
+            val where = "${snapshot.cabinTemp} to ${snapshot.targetTemp} ${snapshot.tempUnit}"
+            assertWithMessage(where).that(state.status).isEqualTo(expected)
+            assertWithMessage("$where, spoken").that(state.contentDescription).contains(". ${expected.spoken}. Last read")
+        }
+    }
+
+    @Test fun `no cabin temperature without its unit, or while climate is off or not reported`() {
+        assertThat(statusOf(conditioned(unit = null))).isEqualTo(StatusLine("Locked"))
+        for (running in listOf(false, null)) {
+            assertWithMessage("$running").that(statusOf(conditioned(running = running))).isEqualTo(StatusLine("Locked"))
+            assertWithMessage("$running, spoken").that(reduce(fresh(conditioned(running = running))).contentDescription).doesNotContain("Cabin")
+        }
+    }
+
+    @Test fun `the cabin goes under every lock state, and stands alone without one`() {
+        fun status(lock: LockState?) = statusOf(conditioned(lock = lock))
+        assertThat(status(LockState.UNLOCKED).text).isEqualTo("Unlocked • Cabin 94° → 72°")
+        assertThat(status(LockState.LOCKING).text).isEqualTo("Locking… • Cabin 94° → 72°")
+        assertThat(status(LockState.UNLOCKING).text).isEqualTo("Unlocking… • Cabin 94° → 72°")
+        for (none in listOf(LockState.UNKNOWN, null)) {
+            assertThat(status(none)).isEqualTo(StatusLine("Cabin 94° → 72°", spoken = "Cabin 94 degrees, target 72"))
+        }
+    }
+
+    @Test fun `something open goes before the cabin`() {
+        assertThat(statusOf(conditioned().copy(frunkState = ClosureState.OPEN))).isEqualTo(StatusLine("Locked • Frunk open", spoken = "Locked. Frunk open"))
+        assertThat(statusOf(conditioned().copy(doors = DoorPosition.entries.associateWith { ClosureState.OPEN })).text).isEqualTo("Locked • 4 open")
+    }
+
+    @Test fun `the cabin goes before every charging text, which returns when climate stops, and the ring still shows charging`() {
+        for (charge in ChargeState.entries - ChargeState.FAULT + null) for (kw in listOf(null, 187.4)) for (minutes in listOf(null, 88)) {
+            val running = conditioned().copy(chargeState = charge, chargePowerKw = kw, chargeMinutesLeft = minutes)
+            val state = reduce(fresh(running))
+            val where = "$charge, $kw kW, $minutes minutes"
+            assertWithMessage(where).that(state.status.text).isEqualTo("Locked • Cabin 94° → 72°")
+            assertWithMessage(where).that(state.ringCharging).isEqualTo(charge == ChargeState.CHARGING)
+        }
+        val charging = conditioned().copy(chargeState = ChargeState.CHARGING, chargePowerKw = 187.4, chargeMinutesLeft = 88)
+        assertThat(statusOf(charging.copy(preconditioning = false)).text).isEqualTo("Locked • 187 kW · 5:40 PM")
+        // Nothing to say about the cabin leaves the place to charging as well.
+        assertThat(statusOf(charging.copy(cabinTemp = null)).text).isEqualTo("Locked • 187 kW · 5:40 PM")
+    }
+
+    @Test fun `every warning and every command reads as it does without a cabin temperature`() {
+        fun assertSame(why: String, with: VehicleData, command: CommandStatus = CommandStatus.Idle) {
+            val before = reduce(with.copy(snapshot = with.snapshot!!.copy(cabinTemp = null)), command)
+            val after = reduce(with, command)
+            assertWithMessage(why).that(after.status).isEqualTo(before.status)
+            assertWithMessage("$why, spoken").that(after.contentDescription).isEqualTo(before.contentDescription)
+        }
+        val running = conditioned().copy(chargeState = ChargeState.CHARGING, chargePowerKw = 187.4)
+        val commands = VehicleAction.entries.map { CommandStatus.Pending(it, NOW) } + listOf(
+            CommandStatus.NotConfirmed(VehicleAction.CLIMATE_STOP), CommandStatus.Rejected(VehicleAction.CLIMATE_STOP, "Not available now"), CommandStatus.Offline(VehicleAction.CLIMATE_STOP),
+        )
+        for (command in commands) assertSame("$command", fresh(running), command)
+        for (issue in ReadIssue.entries) assertSame("$issue", fresh(running, issue))
+        for (health in VehicleHealth.entries - VehicleHealth.OK) assertSame("$health", fresh(running.copy(health = health)))
+        for (schema in listOf(0, SUPPORTED_SCHEMA_VERSION + 1)) assertSame("schema $schema", fresh(running.copy(schemaVersion = schema)))
+        assertSame("old read", fresh(running, age = STALE_AFTER))
+        for (lock in LockState.entries + null) assertSame("charge fault, $lock", fresh(running.copy(chargeState = ChargeState.FAULT, lockState = lock)))
+        for (charge in ChargeState.entries + null) assertSame("lock jammed, $charge", fresh(running.copy(chargeState = charge, lockState = LockState.JAMMED)))
+    }
+
+    @Test fun `a requested start says nothing about the cabin until climate is observed running`() {
+        val off = conditioned(running = false)
+        assertThat(reduce(fresh(off), CommandStatus.Pending(VehicleAction.CLIMATE_START, NOW)).status).isEqualTo(StatusLine("Starting climate…"))
+        // The same once it runs but the command is still being followed.
+        assertThat(reduce(fresh(conditioned()), CommandStatus.Pending(VehicleAction.CLIMATE_START, NOW)).status).isEqualTo(StatusLine("Starting climate…"))
+        assertThat(reduce(fresh(off), CommandStatus.Observed(VehicleAction.CLIMATE_START)).status).isEqualTo(StatusLine("Locked"))
+        assertThat(reduce(fresh(conditioned()), CommandStatus.Observed(VehicleAction.CLIMATE_START)).status.text).isEqualTo("Locked • Cabin 94° → 72°")
+    }
+
+    @Test fun `the cabin temperature changes nothing but the status line and the cabin's row in details`() {
+        for (command in listOf(CommandStatus.Idle, CommandStatus.Pending(VehicleAction.CLIMATE_STOP, NOW))) for (secure in listOf(true, false)) {
+            val with = reduce(fresh(conditioned()), command, secure)
+            val without = reduce(fresh(conditioned(cabin = null)), command, secure)
+            assertThat(restOf(with).copy(details = emptyList())).isEqualTo(restOf(without).copy(details = emptyList()))
+            assertThat(with.details - without.details.toSet()).containsExactly(DetailRow("Cabin", "94°F"))
+        }
+    }
+
     @Test fun `an open door changes no control, no tile control and no action`() {
         val snapshots = listOf(r2(), r2Comfort(), r2(lock = LockState.UNLOCKED), r2(lock = null), r2().copy(rearKind = RearKind.TAILGATE))
         val commands = listOf(CommandStatus.Idle, CommandStatus.Pending(VehicleAction.LOCK, NOW), CommandStatus.NotConfirmed(VehicleAction.LOCK))

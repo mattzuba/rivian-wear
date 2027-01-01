@@ -15,14 +15,15 @@ with climate and lock controls one tap away. It reads everything from your own
 ## What it does
 
 <p align="center">
-  <img src="docs/images/tile-climate-on.png" width="190" alt="Tile with climate running">
+  <img src="docs/images/tile-climate-on.png" width="190" alt="Tile with climate running: locked, cabin 88 degrees with a target of 72">
   <img src="docs/images/tile-unlocked.png" width="190" alt="Tile showing an unlocked vehicle">
   <img src="docs/images/details.png" width="190" alt="Details screen with climate, lock and wheel heat controls">
   <img src="docs/images/confirm-unlock.png" width="190" alt="Unlock confirmation">
 </p>
 
 **The tile** is one full screen: a ring for the battery's state of charge, the percentage and
-range, whether the vehicle is locked, and below that what is open, or the charging speed while charging. Two buttons
+range, whether the vehicle is locked, and below that what is open, the cabin temperature while
+climate runs, or the charging speed while charging. Two buttons
 start or stop climate and lock or unlock. The time of the last update from Home Assistant is below them; tap
 it to update again. Your vehicle's name, as Home Assistant has it, curves along the bottom.
 
@@ -113,6 +114,8 @@ is checked.
 - "Frunk open" or "2 open" below the lock state means the vehicle reports a door, the frunk, or the
   liftgate or tailgate open. With nothing there, none is known to be open: **Doors** in Details shows
   what was reported. While something is open, the charging speed and time are only in Details.
+- While climate runs, "Cabin 94° → 72°" below the lock state is the cabin's measured temperature and the
+  target. It is from the last update, so it does not count down by itself: tap the time to read again.
 - The time beside the charging speed ("187 kW · 5:40 PM") is when the vehicle expects to finish charging.
 - The vehicle's name is optional, and a long one is shortened on the tile.
   [The setup guide](docs/home-assistant-setup.md#the-vehicles-name) says how to change it or
