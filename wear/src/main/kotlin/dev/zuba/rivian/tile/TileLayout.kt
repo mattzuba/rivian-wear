@@ -240,7 +240,7 @@ private fun MaterialScope.vehicleContent(
     // A two-part message ("Not confirmed • Check status") is too wide for one line on a round
     // screen, so each part gets its own line. Kept inside a fixed width so that a long reason
     // is shortened with an ellipsis rather than running into the ring.
-    val parts = state.status.text.split(" • ", limit = 2)
+    val parts = state.status.parts
     val firstLine: LayoutElement =
         if (state.status.warning) {
             // A warning is marked with an icon as well as color.

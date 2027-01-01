@@ -19,7 +19,7 @@ class ViewStateReducerTest {
         ViewStateReducer.reduce(data, command, NOW, secure, UTC_FORMATTER)
 
     @Test fun `headline shows charge and range with units`() {
-        val state = reduce(fresh(r2()))
+        val state = reduce(fresh(r2().copy(chargeMinutesLeft = null)))
         assertThat(state.headline).isEqualTo("76% · 218 mi")
         assertThat(state.status).isEqualTo(StatusLine("Locked · Charging"))
         assertThat(state.lastReadText).isEqualTo("4:12 PM")
@@ -134,7 +134,7 @@ class ViewStateReducerTest {
 
     @Test fun `the spoken description says the charge limit after the battery level, also at 100 percent`() {
         fun spoken(limit: Int?, battery: Int? = 76) = reduce(fresh(r2().copy(batteryPct = battery, chargeLimitPct = limit))).contentDescription
-        assertThat(spoken(80)).isEqualTo("Rivian. Battery 76 percent, charge limit 80 percent, range 218 mi. Locked · Charging. Last read 4:12 PM.")
+        assertThat(spoken(80)).isEqualTo("Rivian. Battery 76 percent, charge limit 80 percent, range 218 mi. Locked. Charging, done at 4:54 PM. Last read 4:12 PM.")
         assertThat(spoken(100)).contains("Battery 76 percent, charge limit 100 percent, range")
         for (none in listOf(null, 0, 101)) assertWithMessage("limit $none").that(spoken(none)).contains("Battery 76 percent, range")
         // Without a battery level there is no mark, and the limit alone is not said either.
@@ -179,7 +179,7 @@ class ViewStateReducerTest {
 
     @Test fun `plugged in but idle is distinguished from charging`() {
         assertThat(reduce(fresh(r2().copy(chargeState = ChargeState.PLUGGED_IDLE))).status.text).isEqualTo("Locked · Plugged in")
-        assertThat(reduce(fresh(r2().copy(chargeState = ChargeState.CHARGING))).status.text).isEqualTo("Locked · Charging")
+        assertThat(reduce(fresh(r2().copy(chargeState = ChargeState.CHARGING, chargeMinutesLeft = null))).status.text).isEqualTo("Locked · Charging")
         assertThat(reduce(fresh(r2().copy(chargeState = ChargeState.UNPLUGGED))).status.text).isEqualTo("Locked")
     }
 
@@ -209,7 +209,7 @@ class ViewStateReducerTest {
     }
 
     @Test fun `charging speed is shown in the status and in details, only while charging`() {
-        fun state(kw: Double?, charge: ChargeState = ChargeState.CHARGING) = reduce(fresh(r2().copy(chargePowerKw = kw, chargeState = charge)))
+        fun state(kw: Double?, charge: ChargeState = ChargeState.CHARGING) = reduce(fresh(r2().copy(chargePowerKw = kw, chargeState = charge, chargeMinutesLeft = null)))
         assertThat(state(11.5).status).isEqualTo(StatusLine("Locked • Charging 11.5 kW"))
         assertThat(state(11.5).details).contains(DetailRow("Charging speed", "11.5 kW"))
         assertThat(state(48.0).status.text).isEqualTo("Locked • Charging 48 kW")
@@ -221,12 +221,105 @@ class ViewStateReducerTest {
             assertThat(state(kw).details.map { it.label }).doesNotContain("Charging speed")
         }
         // With no lock state the charging part stands alone.
-        assertThat(reduce(fresh(r2(lock = null).copy(chargePowerKw = 11.5))).status.text).isEqualTo("Charging 11.5 kW")
+        assertThat(reduce(fresh(r2(lock = null).copy(chargePowerKw = 11.5, chargeMinutesLeft = null))).status.text).isEqualTo("Charging 11.5 kW")
         // A leftover number while not charging is not shown.
         for (charge in listOf(ChargeState.PLUGGED_IDLE, ChargeState.COMPLETE, ChargeState.UNPLUGGED, ChargeState.FAULT)) {
             assertThat(state(11.5, charge).status.text).doesNotContain("kW")
             assertThat(state(11.5, charge).details.map { it.label }).doesNotContain("Charging speed")
         }
+    }
+
+    // ---- When charging will finish. NOW is 4:12 PM. ----
+
+    private fun chargingFor(minutes: Int?, kw: Double? = 187.4) = r2().copy(chargeMinutesLeft = minutes, chargePowerKw = kw)
+
+    @Test fun `while charging the status says the power and when it will finish, as far as they are known`() {
+        fun text(minutes: Int?, kw: Double?) = reduce(fresh(chargingFor(minutes, kw))).status
+        assertThat(text(88, 187.4).text).isEqualTo("Locked • 187 kW · 5:40 PM")
+        assertThat(text(88, null).text).isEqualTo("Locked • Done 5:40 PM")
+        assertThat(text(null, 187.4)).isEqualTo(StatusLine("Locked • Charging 187 kW"))
+        assertThat(text(null, null)).isEqualTo(StatusLine("Locked · Charging"))
+        // Nothing flowing yet counts as no power.
+        assertThat(text(88, 0.0).text).isEqualTo("Locked • Done 5:40 PM")
+        // With no lock state the charging part stands alone.
+        assertThat(reduce(fresh(r2(lock = null).copy(chargeMinutesLeft = 88, chargePowerKw = 187.4))).status.text).isEqualTo("187 kW · 5:40 PM")
+    }
+
+    @Test fun `the finish time counts from the last read, so it stays put while the reading ages`() {
+        for (age in listOf(0L, 10, 29)) {
+            val state = reduce(fresh(chargingFor(88 + age.toInt()), age = Duration.ofMinutes(age)))
+            assertWithMessage("read $age minutes ago").that(state.status.text).isEqualTo("Locked • 187 kW · 5:40 PM")
+        }
+    }
+
+    @Test fun `no minutes left, or a finish that has passed, is no finish time`() {
+        for (minutes in listOf(null, 0, -5)) {
+            assertWithMessage("$minutes").that(reduce(fresh(chargingFor(minutes))).status.text).isEqualTo("Locked • Charging 187 kW")
+        }
+        fun readTwentyMinutesAgo(minutes: Int) = reduce(fresh(chargingFor(minutes), age = Duration.ofMinutes(20))).status.text
+        assertThat(readTwentyMinutesAgo(19)).isEqualTo("Locked • Charging 187 kW")
+        assertThat(readTwentyMinutesAgo(20)).isEqualTo("Locked • Charging 187 kW")
+        assertThat(readTwentyMinutesAgo(21)).isEqualTo("Locked • 187 kW · 4:13 PM")
+    }
+
+    @Test fun `a finish a day or more ahead is not shown, because a time alone would mislead`() {
+        val day = 24 * 60
+        assertThat(reduce(fresh(chargingFor(day - 1))).status.text).isEqualTo("Locked • 187 kW · 4:11 PM")
+        assertThat(reduce(fresh(chargingFor(day))).status.text).isEqualTo("Locked • Charging 187 kW")
+        // A day from now, not from the read.
+        assertThat(reduce(fresh(chargingFor(day + 9), age = Duration.ofMinutes(10))).status.text).isEqualTo("Locked • 187 kW · 4:11 PM")
+        assertThat(reduce(fresh(chargingFor(day + 10), age = Duration.ofMinutes(10))).status.text).isEqualTo("Locked • Charging 187 kW")
+    }
+
+    @Test fun `a finish after midnight is still only a time, in the watch's own format`() {
+        val overnight = fresh(chargingFor(9 * 60 + 53, 11.5))
+        assertThat(reduce(overnight).status.text).isEqualTo("Locked • 12 kW · 2:05 AM")
+        val on24Hours = ViewStateReducer.reduce(overnight, CommandStatus.Idle, NOW, true, ReadTimeFormatter(ZoneOffset.UTC, use24Hour = true))
+        assertThat(on24Hours.status.text).isEqualTo("Locked • 12 kW · 2:05")
+        assertThat(on24Hours.contentDescription).contains("done at 2:05.")
+        val evening = ViewStateReducer.reduce(fresh(chargingFor(88)), CommandStatus.Idle, NOW, true, ReadTimeFormatter(ZoneOffset.UTC, use24Hour = true))
+        assertThat(evening.status.text).isEqualTo("Locked • 187 kW · 17:40")
+    }
+
+    @Test fun `power beside a time is whole from 10 kW up, and details keeps its decimal`() {
+        fun state(kw: Double) = reduce(fresh(chargingFor(88, kw)))
+        for ((kw, shown) in listOf(7.24 to "7.2 kW", 9.9 to "9.9 kW", 9.97 to "10 kW", 10.0 to "10 kW", 10.4 to "10 kW", 11.5 to "12 kW", 187.4 to "187 kW")) {
+            assertWithMessage("$kw").that(state(kw).status.text).isEqualTo("Locked • $shown · 5:40 PM")
+        }
+        assertThat(state(11.5).details).contains(DetailRow("Charging speed", "11.5 kW"))
+    }
+
+    @Test fun `a finish time shows in no other charge state, and never in place of a warning or a command`() {
+        fun assertNoTime(why: String, state: VehicleViewState) {
+            assertWithMessage(why).that(state.status.text).doesNotContain("5:40")
+            assertWithMessage("$why, spoken").that(state.contentDescription).doesNotContain("5:40")
+        }
+        val charging = chargingFor(88)
+        for (charge in ChargeState.entries - ChargeState.CHARGING + null) assertNoTime("$charge", reduce(fresh(charging.copy(chargeState = charge))))
+        for (issue in ReadIssue.entries) assertNoTime("$issue", reduce(fresh(charging, issue)))
+        for (health in VehicleHealth.entries - VehicleHealth.OK) assertNoTime("$health", reduce(fresh(charging.copy(health = health))))
+        assertNoTime("newer schema", reduce(fresh(charging.copy(schemaVersion = SUPPORTED_SCHEMA_VERSION + 1))))
+        // Read just long enough ago to be old, and still due to finish at 5:40.
+        assertNoTime("old read", reduce(fresh(chargingFor(88 + STALE_AFTER.toMinutes().toInt()), age = STALE_AFTER)))
+        val commands = listOf(
+            CommandStatus.Pending(VehicleAction.LOCK, NOW), CommandStatus.NotConfirmed(VehicleAction.LOCK),
+            CommandStatus.Rejected(VehicleAction.LOCK, "Not available now"), CommandStatus.Offline(VehicleAction.LOCK),
+        )
+        for (command in commands) assertNoTime("$command", reduce(fresh(charging), command))
+        // A jammed lock shares the line with the charging part, as it always has, and comes first.
+        val jammed = reduce(fresh(charging.copy(lockState = LockState.JAMMED))).status
+        assertThat(jammed.text).isEqualTo("Lock jammed • 187 kW · 5:40 PM")
+        assertThat(jammed.warning).isTrue()
+    }
+
+    @Test fun `the finish time is spoken in words`() {
+        fun spoken(minutes: Int?, kw: Double?) = reduce(fresh(chargingFor(minutes, kw))).contentDescription
+        assertThat(spoken(88, 187.4)).isEqualTo("Rivian. Battery 76 percent, charge limit 80 percent, range 218 mi. Locked. Charging at 187 kilowatts, done at 5:40 PM. Last read 4:12 PM.")
+        assertThat(spoken(88, 7.24)).contains(". Charging at 7.2 kilowatts, done at 5:40 PM. ")
+        assertThat(spoken(88, 1.0)).contains(". Charging at 1 kilowatt, done at 5:40 PM. ")
+        assertThat(spoken(88, null)).contains(". Locked. Charging, done at 5:40 PM. ")
+        // Without a finish time it is what it was.
+        assertThat(spoken(null, 187.4)).contains(". Locked • Charging 187 kW. ")
     }
 
     private fun linked(s: VehicleSnapshot = r2()) = s.copy(
@@ -807,7 +900,7 @@ class ViewStateReducerTest {
         assertThat(reduce(data, CommandStatus.Rejected(VehicleAction.LOCK, "Not available now")).status.text).isEqualTo("Not sent • Not available now")
         assertThat(reduce(data, CommandStatus.Offline(VehicleAction.LOCK)).status.text).isEqualTo("Not sent • HA offline")
         // An observed result shows the vehicle's own state, not a claim that we caused it.
-        assertThat(reduce(data, CommandStatus.Observed(VehicleAction.LOCK)).status).isEqualTo(StatusLine("Locked · Charging"))
+        assertThat(reduce(data, CommandStatus.Observed(VehicleAction.LOCK)).status).isEqualTo(StatusLine("Locked • Done 4:54 PM", spoken = "Locked. Charging, done at 4:54 PM"))
     }
 
     @Test fun `an unconfirmed command blocks further attempts`() {

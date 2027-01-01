@@ -1,6 +1,7 @@
 package dev.zuba.rivian.ui
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -34,6 +36,7 @@ import dev.zuba.rivian.domain.ControlId
 import dev.zuba.rivian.domain.ControlUi
 import dev.zuba.rivian.domain.DetailRow
 import dev.zuba.rivian.domain.Press
+import dev.zuba.rivian.domain.StatusLine
 import dev.zuba.rivian.domain.TiresUi
 import dev.zuba.rivian.tile.drawable
 
@@ -84,7 +87,7 @@ fun DetailsScreen(
                     modifier = Modifier.semantics { contentDescription = state.contentDescription },
                 )
             }
-            item(key = "status") { StatusRow(state.status.text, state.status.warning) }
+            item(key = "status") { StatusRow(state.status) }
 
             if (state.needsSetup) {
                 item(key = "setup") {
@@ -205,24 +208,35 @@ internal fun LastReadRow(text: String, warning: Boolean) {
     }
 }
 
+/** The status line, in one or two lines like on the tile. A warning is marked with an icon as well as color. */
 @Composable
-internal fun StatusRow(text: String, warning: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (warning) {
-            Icon(
-                painter = painterResource(R.drawable.ic_warning),
-                contentDescription = "Warning",
-                tint = Amber,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(4.dp))
+internal fun StatusRow(status: StatusLine) {
+    @Composable fun Line(text: String) = Text(
+        text = text,
+        color = if (status.warning) Amber else Secondary,
+        style = MaterialTheme.typography.bodyMedium,
+        textAlign = TextAlign.Center,
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        // Read as one thing, and in words where there are words for it.
+        modifier = if (status.spoken == status.text) Modifier.semantics(mergeDescendants = true) {}
+        else Modifier.clearAndSetSemantics { contentDescription = if (status.warning) "Warning. ${status.spoken}" else status.spoken },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (status.warning) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_warning),
+                    contentDescription = "Warning",
+                    tint = Amber,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+            }
+            Line(status.parts.first())
         }
-        Text(
-            text = text,
-            color = if (warning) Amber else Secondary,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-        )
+        status.parts.drop(1).forEach { Line(it) }
     }
 }
 

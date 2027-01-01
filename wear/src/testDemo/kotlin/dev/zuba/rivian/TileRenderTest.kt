@@ -106,7 +106,9 @@ class TileRenderTest {
         ViewStateReducer.reduce(backend.cached(), command, NOW, true, UTC_FORMATTER)
     }
 
-    private class Rendered(val bitmap: Bitmap, val targets: List<Rect>, val texts: List<Pair<String, Rect>>, val density: Float)
+    private class Rendered(val bitmap: Bitmap, val targets: List<Rect>, val lines: List<Pair<TextView, Rect>>, val density: Float) {
+        val texts: List<Pair<String, Rect>> get() = lines.map { (view, box) -> view.text.toString() to box }
+    }
 
     /**
      * Renders one state on a round screen of [sizeDp] inside a real (simulated) window, so
@@ -180,7 +182,7 @@ class TileRenderTest {
 
         val origin = IntArray(2).also { parent.getLocationInWindow(it) }
         val targets = clickableBounds(parent)
-        val texts = textBounds(parent)
+        val lines = textLines(parent)
         val shot = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         var copied = -1
         PixelCopy.request(
@@ -199,7 +201,7 @@ class TileRenderTest {
         paint.shader = BitmapShader(shot, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         Canvas(round).drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 2f, paint)
         controller.pause().stop().destroy()
-        return Rendered(round, targets, texts, density)
+        return Rendered(round, targets, lines, density)
     }
 
     private fun save(bitmap: Bitmap, name: String) {
@@ -630,6 +632,35 @@ class TileRenderTest {
         RuntimeEnvironment.setFontScale(1f)
     }
 
+    @Test fun `the widest charging texts are complete and clear of the ring, and a sheet of them is written`() {
+        val wide = listOf("12 kW · 11:40 PM", "7.2 kW · 11:40 PM", "208 kW · 10:08 PM", "Done 10:08 PM")
+        val sheet = mutableListOf<Pair<String, Bitmap>>()
+        for (sizeDp in listOf(192, 204, 228)) for (fontScale in listOf(1f, 1.3f)) {
+            // Under the lock state, and alone when that is not reported.
+            for (text in wide) for (status in listOf("Unlocked • $text", text)) {
+                val rendered = render(viewState("r2_charging").let { it.copy(status = it.status.copy(text = status)) }, sizeDp, fontScale)
+                val where = "\"$status\" at $sizeDp dp, font x$fontScale"
+                val (line, box) = rendered.lines.single { it.first.text.toString() == text }
+                // Shortened text keeps its full string, so ask the laid-out line itself.
+                val laidOut = checkNotNull(line.layout)
+                assertWithMessage("$where: lines").that(laidOut.lineCount).isEqualTo(1)
+                assertWithMessage("$where: letters cut off").that(laidOut.getEllipsisCount(0)).isEqualTo(0)
+                val needed = line.paint.measureText(text)
+                assertWithMessage("$where: width").that(box.width() - line.paddingLeft - line.paddingRight + 1f).isAtLeast(needed)
+
+                val center = rendered.bitmap.width / 2.0
+                val limit = center - (RING_INSET_DP + RING_THICKNESS_DP) * rendered.density
+                val reach = listOf(box.top, box.bottom).flatMap { y -> listOf(box.left, box.right).map { x -> hypot(x - center, y - center) } }.max()
+                assertWithMessage("$where: reach").that(reach).isAtMost(limit)
+                // The charge limit's mark is on the ring at the same time, as it is on most charging vehicles.
+                assertMarkIsWhole(rendered, 80, where)
+                if (status != text) sheet += "$sizeDp dp, x$fontScale" to Bitmap.createScaledBitmap(rendered.bitmap, 456, 456, true)
+            }
+        }
+        RuntimeEnvironment.setFontScale(1f)
+        save(contactSheet(sheet, columns = 4), "contact-sheet-charging-times")
+    }
+
     // ---- The vehicle's name, curved along the bottom ----
     // Curved text is not a TextView, so it is found by comparing a tile with the same tile without a name.
 
@@ -754,8 +785,8 @@ class TileRenderTest {
         walk(root) { if (it.isClickable && it.hasOnClickListeners()) add(boundsIn(root, it)) }
     }
 
-    private fun textBounds(root: View): List<Pair<String, Rect>> = buildList {
-        walk(root) { if (it is TextView && it.text.isNotEmpty()) add(it.text.toString() to boundsIn(root, it)) }
+    private fun textLines(root: View): List<Pair<TextView, Rect>> = buildList {
+        walk(root) { if (it is TextView && it.text.isNotEmpty()) add(it to boundsIn(root, it)) }
     }
 
     private fun contactSheet(tiles: List<Pair<String, Bitmap>>, columns: Int): Bitmap {
