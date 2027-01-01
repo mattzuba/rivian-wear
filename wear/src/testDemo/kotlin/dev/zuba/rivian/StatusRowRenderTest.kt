@@ -124,6 +124,16 @@ class StatusRowRenderTest : ScreenRenderTest() {
         }
     }
 
+    @Test fun `details stacks the cabin temperature under the lock state and says it in words`() {
+        for ((sizeDp, fontScale) in sizes) onDetails("r2_climate_on", sizeDp, fontScale) { activity, status, density ->
+            save(shot(activity), "details-status_cabin_${sizeDp}dp_x$fontScale")
+            assertThat(status).isEqualTo(StatusLine("Locked • Cabin 88° → 72°", spoken = "Locked. Cabin 88 degrees, target 72"))
+            assertStacked(status, "cabin at $sizeDp dp, font x$fontScale", sizeDp, density)
+            compose.onNodeWithContentDescription(status.spoken).assertExists()
+            compose.onNode(hasText(status.parts.last())).assertDoesNotExist()
+        }
+    }
+
     @Test fun `details stacks a warning in two parts`() {
         for ((sizeDp, fontScale) in sizes) onDetails("not_confirmed", sizeDp, fontScale, before = {
             val container = context.container

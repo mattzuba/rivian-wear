@@ -241,6 +241,10 @@ private fun MaterialScope.vehicleContent(
     // screen, so each part gets its own line. Kept inside a fixed width so that a long reason
     // is shortened with an ellipsis rather than running into the ring.
     val parts = state.status.parts
+    val twoLines = parts.size == 2
+    // On the smallest screens the header's tap target is as wide as this, and higher up with two
+    // lines, so a little less keeps its corners on the round screen. Large fonts need the width.
+    val secondLineWidth = deviceConfiguration.screenWidthDp * (if (deviceConfiguration.screenWidthDp < 200 && !largeFont) 0.59f else 0.62f)
     val firstLine: LayoutElement =
         if (state.status.warning) {
             // A warning is marked with an icon as well as color.
@@ -252,12 +256,12 @@ private fun MaterialScope.vehicleContent(
             )
         } else statusText(parts[0])
     val status: LayoutElement =
-        if (parts.size == 2) {
+        if (twoLines) {
             column(
                 firstLine,
                 box(
                     statusText(parts[1]),
-                    width = (deviceConfiguration.screenWidthDp * 0.62f).dp,
+                    width = secondLineWidth.dp,
                     horizontalAlignment = LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER,
                 ),
                 horizontalAlignment = LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER,
@@ -276,7 +280,8 @@ private fun MaterialScope.vehicleContent(
         ),
         width = minTarget,
         height = minTarget,
-        modifier = LayoutModifier.clickable(openDetails).padding(horizontal = 8f, vertical = 0f),
+        // With two lines the second line's box is already wider than most texts, and padding would push the corners off the screen.
+        modifier = LayoutModifier.clickable(openDetails).padding(horizontal = if (twoLines) 0f else 8f, vertical = 0f),
         horizontalAlignment = LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER,
         verticalAlignment = LayoutElementBuilders.VERTICAL_ALIGN_CENTER,
     )

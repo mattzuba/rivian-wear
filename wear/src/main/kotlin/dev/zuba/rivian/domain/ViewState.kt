@@ -355,9 +355,11 @@ object ViewStateReducer {
         }
         val warning = snapshot.chargeState == ChargeState.FAULT || snapshot.lockState == LockState.JAMMED
         // What goes with the lock state: the first of these that has something to say. A warning
-        // keeps the line as it is without anything open, so that nothing hides what is wrong.
+        // keeps the line as it is without the first two, so that nothing hides what is wrong.
         val part = listOfNotNull(
             if (warning) null else openPart(snapshot),
+            // Before charging, because climate runs for a short time and the ring still shows charging.
+            if (warning) null else cabinPart(snapshot),
             chargingPart(snapshot, readAt, now, timeFormatter),
         ).firstOrNull()
 
@@ -377,6 +379,23 @@ object ViewStateReducer {
 
     /** What is open, whether or not the vehicle is locked. Null when nothing is known to be: that is not "all closed". */
     private fun openPart(s: VehicleSnapshot): StatusPart? = openText(openings(s))?.let { StatusPart(it, ownLine = true, spoken = it) }
+
+    /**
+     * The measured cabin temperature and the target, only while climate is reported running,
+     * whatever started it. Null without a unit, as in Details, although the unit itself is not said.
+     */
+    private fun cabinPart(s: VehicleSnapshot): StatusPart? {
+        if (s.preconditioning != true || s.tempUnit == null) return null
+        val cabin = s.cabinTemp ?: return null
+        val target = s.targetTemp?.takeIf { it != cabin }
+        // A minus sign is easily lost when read aloud.
+        fun inWords(degrees: Int) = if (degrees < 0) "minus ${-degrees}" else "$degrees"
+        return StatusPart(
+            text = "Cabin $cabin°" + target?.let { " → $it°" }.orEmpty(),
+            ownLine = true,
+            spoken = "Cabin ${inWords(cabin)} ${if (cabin in -1..1 && cabin != 0) "degree" else "degrees"}" + target?.let { ", target ${inWords(it)}" }.orEmpty(),
+        )
+    }
 
     private fun chargingPart(s: VehicleSnapshot, readAt: Instant?, now: Instant, timeFormatter: ReadTimeFormatter): StatusPart? {
         val done = chargingDoneAt(s, readAt, now)?.let(timeFormatter::formatTime)

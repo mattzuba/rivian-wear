@@ -44,6 +44,7 @@ import dev.zuba.rivian.domain.DoorPosition
 import dev.zuba.rivian.domain.LockState
 import dev.zuba.rivian.domain.Press
 import dev.zuba.rivian.domain.SetupState
+import dev.zuba.rivian.domain.TempUnit
 import dev.zuba.rivian.domain.VehicleAction
 import dev.zuba.rivian.domain.VehicleData
 import dev.zuba.rivian.domain.VehicleSnapshot
@@ -580,7 +581,7 @@ class TileRenderTest {
 
     @Test fun `every tap target is at least 48 dp, inside the round screen, and none overlap`() {
         for (sizeDp in listOf(192, 204, 228)) {
-            for (scenario in listOf("r2_parked_hot", "r2_unlocked", "r2_climate_on", "ha_offline", "telemetry_only", "not_configured")) {
+            for (scenario in listOf("r2_parked_hot", "r2_unlocked", "r2_climate_on", "r2_charging", "frunk_open", "ha_offline", "telemetry_only", "not_configured")) {
                 val rendered = render(viewState(scenario), sizeDp)
                 val targets = rendered.targets
                 val where = "$scenario at $sizeDp dp"
@@ -706,6 +707,36 @@ class TileRenderTest {
         sheet += "Charging" to render(viewState(charging), 228, animatedFor = Duration.ZERO).bitmap
         RuntimeEnvironment.setFontScale(1f)
         save(contactSheet(sheet, columns = 4), "contact-sheet-open")
+    }
+
+    @Test fun `the widest cabin temperatures are complete and clear of the ring, and a sheet of them is written`() {
+        val hot = checkNotNull(DemoScenarios.byId("r2_climate_on").snapshot).copy(cabinTemp = 104)
+        val wide = mapOf(
+            "Cabin 104° → 72°" to hot,
+            "Cabin -12° → 22°" to hot.copy(cabinTemp = -12, targetTemp = 22, tempUnit = TempUnit.CELSIUS),
+        )
+        val sheet = mutableListOf<Pair<String, Bitmap>>()
+        for (sizeDp in listOf(192, 204, 228)) for (fontScale in listOf(1f, 1.3f)) for ((text, snapshot) in wide) {
+            // Under the lock state, and alone when that is not reported.
+            for (lock in listOf(LockState.UNLOCKED, null)) {
+                val where = "\"$text\", $lock at $sizeDp dp, font x$fontScale"
+                val state = viewState(snapshot.copy(lockState = lock))
+                assertThat(state.status.parts).isEqualTo(listOfNotNull("Unlocked".takeIf { lock != null }, text))
+                // In an accent other than amber, so any amber would be a warning's.
+                val rendered = render(state, sizeDp, fontScale, accent = Accent.RIVIAN_BLUE)
+                for (part in state.status.parts) assertLineIsWhole(rendered, part, where)
+                val line = rendered.lines.single { it.first.text.toString() == text }.first
+                assertWithMessage("$where: the font has an arrow").that(line.paint.hasGlyph("→")).isTrue()
+                assertWithMessage("$where: amber").that(insideRingHas(rendered, 0xFFFFB300)).isFalse()
+                if (lock != null) sheet += "$sizeDp dp, x$fontScale" to Bitmap.createScaledBitmap(render(state, sizeDp, fontScale).bitmap, 456, 456, true)
+            }
+        }
+        // At the target, and one that takes the charging part's place.
+        val charging = checkNotNull(DemoScenarios.byId("r2_charging").snapshot).copy(preconditioning = true, cabinTemp = 94)
+        sheet += "At the target" to render(viewState(hot.copy(cabinTemp = 72)), 228).bitmap
+        sheet += "Charging" to render(viewState(charging), 228, animatedFor = Duration.ZERO).bitmap
+        RuntimeEnvironment.setFontScale(1f)
+        save(contactSheet(sheet, columns = 4), "contact-sheet-cabin")
     }
 
     // ---- The vehicle's name, curved along the bottom ----
