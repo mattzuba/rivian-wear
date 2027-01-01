@@ -186,8 +186,11 @@ before.
   tunnels and bed cover:** one of those can be open while the button says "All closed".
 - **"Some not reported"** means nothing is known to be open, but the vehicle did not report
   everything. What it left out shows a dash.
-- **An open door is not a warning.** It has your accent color, also when the vehicle is locked,
-  and the tile does not show it. The screen says nothing about locks.
+- **The tile says what is open** below the lock state, such as "Front left open", or "2 open" for
+  several. It never says "All closed", and it says nothing about what was not reported. An open
+  frunk, liftgate or tailgate shows there with an older package too.
+- **An open door is not a warning.** On this screen it has your accent color, also when the vehicle
+  is locked, and on the tile it is in the normal text color. The screen says nothing about locks.
 
 ## Tire pressures
 

@@ -33,13 +33,20 @@ import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import dev.zuba.rivian.demo.DemoBackend
+import dev.zuba.rivian.demo.DemoGuards
 import dev.zuba.rivian.demo.DemoScenarios
 import dev.zuba.rivian.demo.DemoSettings
 import dev.zuba.rivian.demo.InMemoryDemoSettingsStore
 import dev.zuba.rivian.domain.Accent
+import dev.zuba.rivian.domain.ClosureState
 import dev.zuba.rivian.domain.CommandStatus
+import dev.zuba.rivian.domain.DoorPosition
+import dev.zuba.rivian.domain.LockState
 import dev.zuba.rivian.domain.Press
+import dev.zuba.rivian.domain.SetupState
 import dev.zuba.rivian.domain.VehicleAction
+import dev.zuba.rivian.domain.VehicleData
+import dev.zuba.rivian.domain.VehicleSnapshot
 import dev.zuba.rivian.domain.VehicleViewState
 import dev.zuba.rivian.domain.ViewStateReducer
 import dev.zuba.rivian.domain.ringMark
@@ -632,6 +639,22 @@ class TileRenderTest {
         RuntimeEnvironment.setFontScale(1f)
     }
 
+    /** Checks that [text] is drawn once, on one line, with no letter cut off and all of its box clear of the ring. */
+    private fun assertLineIsWhole(rendered: Rendered, text: String, where: String) {
+        val (line, box) = rendered.lines.single { it.first.text.toString() == text }
+        // Shortened text keeps its full string, so ask the laid-out line itself.
+        val laidOut = checkNotNull(line.layout)
+        assertWithMessage("$where: lines").that(laidOut.lineCount).isEqualTo(1)
+        assertWithMessage("$where: letters cut off").that(laidOut.getEllipsisCount(0)).isEqualTo(0)
+        val needed = line.paint.measureText(text)
+        assertWithMessage("$where: width").that(box.width() - line.paddingLeft - line.paddingRight + 1f).isAtLeast(needed)
+
+        val center = rendered.bitmap.width / 2.0
+        val limit = center - (RING_INSET_DP + RING_THICKNESS_DP) * rendered.density
+        val reach = listOf(box.top, box.bottom).flatMap { y -> listOf(box.left, box.right).map { x -> hypot(x - center, y - center) } }.max()
+        assertWithMessage("$where: reach").that(reach).isAtMost(limit)
+    }
+
     @Test fun `the widest charging texts are complete and clear of the ring, and a sheet of them is written`() {
         val wide = listOf("12 kW · 11:40 PM", "7.2 kW · 11:40 PM", "208 kW · 10:08 PM", "Done 10:08 PM")
         val sheet = mutableListOf<Pair<String, Bitmap>>()
@@ -640,18 +663,7 @@ class TileRenderTest {
             for (text in wide) for (status in listOf("Unlocked • $text", text)) {
                 val rendered = render(viewState("r2_charging").let { it.copy(status = it.status.copy(text = status)) }, sizeDp, fontScale)
                 val where = "\"$status\" at $sizeDp dp, font x$fontScale"
-                val (line, box) = rendered.lines.single { it.first.text.toString() == text }
-                // Shortened text keeps its full string, so ask the laid-out line itself.
-                val laidOut = checkNotNull(line.layout)
-                assertWithMessage("$where: lines").that(laidOut.lineCount).isEqualTo(1)
-                assertWithMessage("$where: letters cut off").that(laidOut.getEllipsisCount(0)).isEqualTo(0)
-                val needed = line.paint.measureText(text)
-                assertWithMessage("$where: width").that(box.width() - line.paddingLeft - line.paddingRight + 1f).isAtLeast(needed)
-
-                val center = rendered.bitmap.width / 2.0
-                val limit = center - (RING_INSET_DP + RING_THICKNESS_DP) * rendered.density
-                val reach = listOf(box.top, box.bottom).flatMap { y -> listOf(box.left, box.right).map { x -> hypot(x - center, y - center) } }.max()
-                assertWithMessage("$where: reach").that(reach).isAtMost(limit)
+                assertLineIsWhole(rendered, text, where)
                 // The charge limit's mark is on the ring at the same time, as it is on most charging vehicles.
                 assertMarkIsWhole(rendered, 80, where)
                 if (status != text) sheet += "$sizeDp dp, x$fontScale" to Bitmap.createScaledBitmap(rendered.bitmap, 456, 456, true)
@@ -659,6 +671,41 @@ class TileRenderTest {
         }
         RuntimeEnvironment.setFontScale(1f)
         save(contactSheet(sheet, columns = 4), "contact-sheet-charging-times")
+    }
+
+    /** The view state of a changed copy of a scenario's snapshot, with the actions the demo would then offer. */
+    private fun viewState(snapshot: VehicleSnapshot): VehicleViewState = ViewStateReducer.reduce(
+        VehicleData(SetupState.CONFIGURED, snapshot.copy(allowedActions = DemoGuards.allowed(snapshot, emptySet())), NOW, null),
+        CommandStatus.Idle, NOW, true, UTC_FORMATTER,
+    )
+
+    @Test fun `the widest texts for something open are complete, clear of the ring and never amber, and a sheet of them is written`() {
+        val unlocked = checkNotNull(DemoScenarios.byId("r2_unlocked").snapshot)
+        val r1t = checkNotNull(DemoScenarios.byId("r1t_gen1").snapshot).copy(lockState = LockState.UNLOCKED)
+        val wide = mapOf(
+            "Front right open" to unlocked.copy(doors = unlocked.doors + (DoorPosition.FRONT_RIGHT to ClosureState.OPEN)),
+            "Tailgate opening" to r1t.copy(rearState = ClosureState.OPENING),
+        )
+        val sheet = mutableListOf<Pair<String, Bitmap>>()
+        for (sizeDp in listOf(192, 204, 228)) for (fontScale in listOf(1f, 1.3f)) for ((text, snapshot) in wide) {
+            val where = "\"$text\" at $sizeDp dp, font x$fontScale"
+            val state = viewState(snapshot)
+            assertThat(state.status.parts).containsExactly("Unlocked", text).inOrder()
+            // In an accent other than amber, so any amber would be a warning's.
+            val rendered = render(state, sizeDp, fontScale, accent = Accent.RIVIAN_BLUE)
+            assertLineIsWhole(rendered, "Unlocked", where)
+            assertLineIsWhole(rendered, text, where)
+            assertWithMessage("$where: separator").that(rendered.texts.filter { "•" in it.first }).isEmpty()
+            assertWithMessage("$where: amber").that(insideRingHas(rendered, 0xFFFFB300)).isFalse()
+            sheet += "$sizeDp dp, x$fontScale" to Bitmap.createScaledBitmap(render(state, sizeDp, fontScale).bitmap, 456, 456, true)
+        }
+        // Several open, one on a locked vehicle, and one that takes the charging part's place.
+        val charging = checkNotNull(DemoScenarios.byId("r2_charging").snapshot).copy(frunkState = ClosureState.OPEN)
+        sheet += "Several" to render(viewState("doors_all_open"), 228).bitmap
+        sheet += "Locked" to render(viewState("frunk_open"), 228).bitmap
+        sheet += "Charging" to render(viewState(charging), 228, animatedFor = Duration.ZERO).bitmap
+        RuntimeEnvironment.setFontScale(1f)
+        save(contactSheet(sheet, columns = 4), "contact-sheet-open")
     }
 
     // ---- The vehicle's name, curved along the bottom ----

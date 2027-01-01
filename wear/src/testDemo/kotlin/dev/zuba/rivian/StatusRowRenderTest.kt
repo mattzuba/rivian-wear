@@ -114,6 +114,16 @@ class StatusRowRenderTest : ScreenRenderTest() {
         }
     }
 
+    @Test fun `details stacks what is open under the lock state and says both`() {
+        for ((sizeDp, fontScale) in sizes) onDetails("frunk_open", sizeDp, fontScale) { activity, status, density ->
+            save(shot(activity), "details-status_frunk-open_${sizeDp}dp_x$fontScale")
+            assertThat(status).isEqualTo(StatusLine("Locked • Frunk open", spoken = "Locked. Frunk open"))
+            assertStacked(status, "frunk open at $sizeDp dp, font x$fontScale", sizeDp, density)
+            compose.onNodeWithContentDescription("Locked. Frunk open").assertExists()
+            compose.onNodeWithContentDescription("Warning").assertDoesNotExist()
+        }
+    }
+
     @Test fun `details stacks a warning in two parts`() {
         for ((sizeDp, fontScale) in sizes) onDetails("not_confirmed", sizeDp, fontScale, before = {
             val container = context.container
