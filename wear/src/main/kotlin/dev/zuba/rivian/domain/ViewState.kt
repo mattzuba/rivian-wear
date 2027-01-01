@@ -70,7 +70,16 @@ fun ringMark(limitFraction: Float?): RingMark? {
     )
 }
 
-data class StatusLine(val text: String, val warning: Boolean = false)
+data class StatusLine(
+    /** One message, or two joined by " • ". Draw [parts], so that the separator itself never shows. */
+    val text: String,
+    val warning: Boolean = false,
+    /** The same in words, for where [text] is too short to make sense read aloud. */
+    val spoken: String = text,
+) {
+    /** What to draw: one line, or two that go under each other because both do not fit beside each other on a round screen. */
+    val parts: List<String> get() = text.split(" • ", limit = 2)
+}
 
 data class DetailRow(val label: String, val value: String)
 
@@ -180,14 +189,18 @@ data class VehicleViewState(
     val contentDescription: String,
 )
 
-/** Formats the last-read time. Injected so tests and 24-hour watches behave predictably. */
+/** Formats the last-read time and the time charging will finish. Injected so tests and 24-hour watches behave predictably. */
 class ReadTimeFormatter(
     private val zone: ZoneId,
     private val use24Hour: Boolean = false,
     private val locale: Locale = Locale.US,
 ) {
+    private val time = DateTimeFormatter.ofPattern(if (use24Hour) "H:mm" else "h:mm a", locale)
+
+    /** The time alone, whatever day it is on. Only for a moment less than a day away. */
+    fun formatTime(at: Instant): String = time.format(at.atZone(zone))
+
     fun format(readAt: Instant, now: Instant): String {
-        val time = DateTimeFormatter.ofPattern(if (use24Hour) "H:mm" else "h:mm a", locale)
         val read = readAt.atZone(zone)
         val sameDay = read.toLocalDate() == now.atZone(zone).toLocalDate()
         return if (sameDay) time.format(read) else DateTimeFormatter.ofPattern("MMM d", locale).format(read) + ", " + time.format(read)
@@ -252,7 +265,7 @@ object ViewStateReducer {
 
         val readAt = data.lastReadAt
         val readIsOld = readAt == null || Duration.between(readAt, now) >= STALE_AFTER
-        val status = statusLine(data, command, readIsOld)
+        val status = statusLine(data, command, readAt, readIsOld, now, timeFormatter)
         val lastRead = readAt?.let { timeFormatter.format(it, now) } ?: "No data yet"
 
         val name = snapshot?.vehicleName?.takeIf { it.isNotBlank() }
@@ -289,14 +302,21 @@ object ViewStateReducer {
                 // Said at 100% too, where the ring has no mark for it.
                 if (battery != null && limit != null) append(", charge limit $limit percent")
                 if (range != null) append(", range $range")
-                append(". ").append(status.text).append(". ")
+                append(". ").append(status.spoken).append(". ")
                 append(if (readAt != null) "Last read $lastRead." else "No data yet.")
             },
         )
     }
 
     /** Warnings outrank secondary data. Only the first matching line is shown. */
-    private fun statusLine(data: VehicleData, command: CommandStatus, readIsOld: Boolean): StatusLine {
+    private fun statusLine(
+        data: VehicleData,
+        command: CommandStatus,
+        readAt: Instant?,
+        readIsOld: Boolean,
+        now: Instant,
+        timeFormatter: ReadTimeFormatter,
+    ): StatusLine {
         when (command) {
             is CommandStatus.Pending -> return StatusLine(pendingText(command.action))
             is CommandStatus.NotConfirmed -> return StatusLine("Not confirmed • Check status", warning = true)
@@ -333,20 +353,32 @@ object ViewStateReducer {
             LockState.JAMMED -> "Lock jammed"
             LockState.UNKNOWN, null -> null
         }
-        val power = chargingPower(snapshot)
+        val done = chargingDoneAt(snapshot, readAt, now)?.let(timeFormatter::formatTime)
+        val power = chargingPower(snapshot, besideTime = done != null)
         val charge = when (snapshot.chargeState) {
-            ChargeState.CHARGING -> power?.let { "Charging $it" } ?: "Charging"
+            ChargeState.CHARGING -> when {
+                power != null && done != null -> "$power · $done"
+                done != null -> "Done $done"
+                power != null -> "Charging $power"
+                else -> "Charging"
+            }
             ChargeState.PLUGGED_IDLE -> "Plugged in"
             ChargeState.COMPLETE -> "Charged"
             ChargeState.FAULT -> "Charge fault"
             ChargeState.UNPLUGGED, ChargeState.UNKNOWN, null -> null
         }
-        // With a charging speed the line is too wide for a round tile, so it uses the two-part
-        // separator and the tile gives each part its own line.
-        val separator = if (power != null) " • " else " · "
+        // With a charging speed or a finish time the line is too wide for a round tile, so it uses
+        // the two-part separator and the tile gives each part its own line.
+        val separator = if (power != null || done != null) " • " else " · "
         val text = listOfNotNull(lock, charge).joinToString(separator).ifEmpty { "No status reported" }
         val warning = snapshot.chargeState == ChargeState.FAULT || snapshot.lockState == LockState.JAMMED
-        return StatusLine(text, warning)
+        if (done == null) return StatusLine(text, warning)
+        val speed = when (power) {
+            null -> ""
+            "1 kW" -> " at 1 kilowatt"
+            else -> " at ${power.removeSuffix(" kW")} kilowatts"
+        }
+        return StatusLine(text, warning, spoken = listOfNotNull(lock, "Charging$speed, done at $done").joinToString(". "))
     }
 
     private fun pendingText(action: VehicleAction): String = when (action) {
@@ -369,9 +401,23 @@ object ViewStateReducer {
     /** The charge limit in percent, or null when it was not reported or cannot be one. */
     private fun chargeLimit(s: VehicleSnapshot): Int? = s.chargeLimitPct?.takeIf { it in 1..100 }
 
-    /** Charging power as text, only while charging and only when something is flowing. */
-    private fun chargingPower(s: VehicleSnapshot): String? =
-        s.chargePowerKw?.takeIf { s.chargeState == ChargeState.CHARGING && it >= 0.05 }?.let(::formatPower)
+    /**
+     * Charging power as text, only while charging and only when something is flowing. [besideTime]
+     * drops the decimal from 10 kW up, where the tile needs the width for the finish time.
+     */
+    private fun chargingPower(s: VehicleSnapshot, besideTime: Boolean = false): String? =
+        s.chargePowerKw?.takeIf { s.chargeState == ChargeState.CHARGING && it >= 0.05 }
+            ?.let { formatPower(if (besideTime && it >= 10) Math.round(it).toDouble() else it) }
+
+    /**
+     * When the vehicle expects to finish charging: its own estimate, counted from the read that
+     * brought it. Null once that has passed, and from a day ahead, where a time alone would mislead.
+     */
+    private fun chargingDoneAt(s: VehicleSnapshot, readAt: Instant?, now: Instant): Instant? {
+        val minutes = s.chargeMinutesLeft?.takeIf { s.chargeState == ChargeState.CHARGING && it > 0 } ?: return null
+        val done = readAt?.plus(Duration.ofMinutes(minutes.toLong())) ?: return null
+        return done.takeIf { it > now && Duration.between(now, it) < Duration.ofDays(1) }
+    }
 
     /** Only fields that were actually reported, each with an explicit unit. */
     private fun detailRows(s: VehicleSnapshot): List<DetailRow> = buildList {

@@ -35,7 +35,7 @@ fun ConnectivityScreen(viewModel: MainViewModel) {
             item(key = "title") { Text("Connectivity", style = MaterialTheme.typography.titleMedium) }
             // A warning (stale vehicle data, Home Assistant offline) says how far to trust the rows.
             if (state.status.warning) {
-                item(key = "status") { StatusRow(state.status.text, warning = true) }
+                item(key = "status") { StatusRow(state.status) }
             }
             if (connectivity == null) {
                 item(key = "none") { Text("Not reported", color = Dim, style = MaterialTheme.typography.bodyMedium) }

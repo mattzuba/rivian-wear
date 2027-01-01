@@ -96,7 +96,7 @@ internal fun OverheadPage(
     // The picture takes what the rows above it leave, so the page opens with all of it on screen.
     val pictureHeight = with(density) {
         var above = clock + typography.titleMedium.lineHeight.toDp() + ROW_GAP
-        if (state.status.warning) above += typography.bodyMedium.lineHeight.toDp() + ROW_GAP
+        if (state.status.warning) above += typography.bodyMedium.lineHeight.toDp() * state.status.parts.size + ROW_GAP
         (screenHeight * pictureBottom - above).coerceAtLeast(screenHeight * pictureLeast)
     }
 
@@ -122,7 +122,7 @@ internal fun OverheadPage(
             item(key = "title") { Text(title, style = typography.titleMedium) }
             // A warning (stale vehicle data, Home Assistant offline) says how far to trust the picture.
             if (state.status.warning) {
-                item(key = "status") { StatusRow(state.status.text, warning = true) }
+                item(key = "status") { StatusRow(state.status) }
             }
             if (picture == null) {
                 item(key = "none") { Text("Not reported", color = Dim, style = typography.bodyMedium) }
